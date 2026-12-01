@@ -20,7 +20,8 @@ the History bar, one undo step, and it keeps working without the plugin.
   washer or heat-set insert before the text, for every label or one per label: `[nut] M3`.
 - **Lids**: flat, or stackable with a baseplate grid on top so the next bin locks onto it.
 - Magnet holes (size of your choice) and screw holes, fillers that reach over a baseplate's filler,
-  and the real outside size in the name and under Height in the form.
+  the real outside size in the name and under Height in the form, and a **clearance** of your
+  choice for a looser or tighter fit.
 - **Edit bin**: click a bin and the form fills in with its settings; change what you want.
 
 ## Baseplates and drawers

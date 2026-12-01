@@ -12,6 +12,9 @@ pub const PITCH: f64 = 42.0;
 pub const HALF_PITCH: f64 = 21.0;
 pub const UNIT_H: f64 = 7.0;
 const GAP: f64 = 0.5;
+/// The room a bin leaves on each side, to its neighbours and the baseplate's pockets: half the
+/// spec's gap, unless the bin asks for another (`BinOptions::clearance`).
+pub const CLEARANCE: f64 = GAP / 2.0;
 const FOOT: (f64, f64, f64) = (0.8, 1.8, 2.15);
 const FOOT_TOP_R: f64 = 3.75;
 pub(crate) const FLOOR_Z: f64 = 6.0;
@@ -120,6 +123,9 @@ pub struct BinOptions {
     /// Compartments of their own sizes on the grid the dividers make (div_x + 1 by div_y + 1),
     /// in reading order; empty: every grid cell is a compartment.
     pub comps: Vec<Comp>,
+    /// The room the bin leaves on each side, to its neighbours and the pockets it stands in (mm,
+    /// CLEARANCE by default): the walls, the feet and a lid follow it.
+    pub clearance: f64,
 }
 
 /// A compartment: grid columns `c0..c1` and rows `r0..r1` (from the front), and how deep it is
@@ -280,7 +286,7 @@ impl BinOptions {
         }
         let corners = cell_outline(self.nx, self.ny, &self.leave_out).expect("checked when parsed");
         let g = self.grid_corner();
-        shape_items(&corners, [g[0] + dx, g[1]], self.pitch, GAP / 2.0 + inset, r_out, GAP / 2.0 + inset)
+        shape_items(&corners, [g[0] + dx, g[1]], self.pitch, self.clearance + inset, r_out, self.clearance + inset)
     }
 
     /// Whether the point (x, y) lies in one of the cells left out.
@@ -367,7 +373,7 @@ impl BinOptions {
     pub(crate) fn outline(&self) -> (f64, f64, f64, f64) {
         let [fl, fr, ff, fb] = self.filler;
         let (gw, gd) = (self.pitch[0] * self.nx as f64 + fl + fr, self.pitch[1] * self.ny as f64 + ff + fb);
-        (self.origin[0] + gw / 2.0, self.origin[1] + gd / 2.0, gw - GAP, gd - GAP)
+        (self.origin[0] + gw / 2.0, self.origin[1] + gd / 2.0, gw - 2.0 * self.clearance, gd - 2.0 * self.clearance)
     }
 }
 
@@ -652,7 +658,7 @@ pub fn bin_commands(o: &BinOptions) -> Vec<Value> {
     let [px, py] = pitch;
     let r_bottom = top - (a + c);
     // foot sizes along X and Y: top (full cell less the gap) and middle (above the bottom chamfer)
-    let (sx_top, sy_top) = (px - GAP, py - GAP);
+    let (sx_top, sy_top) = (px - 2.0 * o.clearance, py - 2.0 * o.clearance);
     let (sx_mid, sy_mid, r_mid) = (sx_top - 2.0 * c, sy_top - 2.0 * c, r_bottom + a);
     let foot_h = a + m + c;
     // the block reaches over any filler; the feet stay on the grid
@@ -1165,12 +1171,12 @@ fn lid_commands(out: &mut Vec<Value>, o: &BinOptions) {
     }
     plug_from(out, plug, "negative", Op::New(&lid));
     // A grid on top: a baseplate's pocket over each cell, so a bin stands on the lid in place.
-    // The lid is GAP narrower than a baseplate, so the pockets' tops would cut through its edge:
+    // The lid is 2 x clearance narrower than a baseplate, so the pockets' tops would cut through its edge:
     // the grid stops LID_GRID_DROP lower, where the wall around them is LID_GRID_WALL thick.
     let (pa, pm, pc) = PLATE_PROFILE;
     let rim = PLATE_RIM;
     let depth = pa + pm + pc - rim;
-    let drop = GAP / 2.0 - rim + LID_GRID_WALL;
+    let drop = o.clearance - rim + LID_GRID_WALL;
     sketch(out, plug, &n("Plate"), at(0.0));
     out.push(extrude(&n("Plate"), LID_PLATE + depth - drop, Op::Join(&lid), None, "positive"));
     let grid = o.grid_corner();
@@ -1290,7 +1296,7 @@ mod tests {
     fn bin(nx: u32, ny: u32, units: u32) -> BinOptions {
         BinOptions { nx, ny, pitch: [PITCH; 2], units, sized_units: units, magnets: true, magnet: MAGNET, screws: false, div_x: 1, div_y: 0, lip: true, solid: false, eco: false, fill: 0.0, scoop: 0.0, scoop_auto: false, label: false, label_w: LABEL_W, sticker: false,
             label_text: vec![], text_size: 0.0, text_height: 0.4, flush: false, outline: false, icon: None, font: String::new(), filler: [0.0; 4], wall: 0.0,
-                     origin: [0.0, 0.0], name: "Bin".into(), lid: Lid::None, lid_fit: LID_FIT, leave_out: vec![], comps: vec![] }
+                     origin: [0.0, 0.0], name: "Bin".into(), lid: Lid::None, lid_fit: LID_FIT, leave_out: vec![], comps: vec![], clearance: CLEARANCE }
     }
 
     fn circles(c: &[Value]) -> Vec<(f64, f64)> {

@@ -248,6 +248,7 @@ pub fn parse_bin(params: &Value) -> Result<BinOptions, String> {
         lid_fit: get_mm(p, "lid_fit", geometry::LID_FIT, 0.0, 0.5)?,
         leave_out: get_leave_out(p, nx, ny, "bin")?,
         comps: vec![],
+        clearance: get_mm(p, "clearance", geometry::CLEARANCE, 0.05, 0.5)?,
     };
     // compartments of their own sizes: their grid takes the place of the dividers
     if let Some(layout) = get_layout(p)? {
@@ -2582,6 +2583,19 @@ mod tests {
         assert_eq!(edit_fields(&json!({})).unwrap()["leave_out"], "-");
         assert_eq!(apply_edits(&json!({"leave_out": "2-2"}), &json!({"leave_out": ""}))["leave_out"], "2-2");
         assert_eq!(apply_edits(&json!({"leave_out": "2-2"}), &json!({"leave_out": "-"}))["leave_out"], "");
+    }
+
+    #[test]
+    fn clearance_sets_the_room_round_the_bin() {
+        // the spec's 0.25 a side by default; more makes the bin and its feet smaller all round
+        assert!(parse_bin(&json!({"width": 2})).unwrap().name.contains("(83.5 x 41.5"));
+        let o = parse_bin(&json!({"width": 2, "clearance": 0.35})).unwrap();
+        assert!(o.name.contains("(83.3 x 41.3"), "{}", o.name);
+        let c = bin_commands(&o);
+        // the foot's top, 42 less 2 x 0.35 each way
+        let size = |v: &Value, i: usize| v["params"]["p1"][i].as_f64().unwrap() - v["params"]["p0"][i].as_f64().unwrap();
+        assert!(c.iter().any(|v| v["command"] == "sketch.rectangle.rounded" && (size(v, 0) - 41.3).abs() < 1e-6 && (size(v, 1) - 41.3).abs() < 1e-6));
+        assert!(parse_bin(&json!({"clearance": 0.6})).is_err() && parse_bin(&json!({"clearance": 0.0})).is_err());
     }
 
     #[test]
