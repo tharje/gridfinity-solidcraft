@@ -72,6 +72,49 @@ fn get_b(p: &Map<String, Value>, keys: &[&str], default: bool) -> Result<bool, S
     }
 }
 
+/// Whether a new part goes on a free spot: Placement "Free spot" (the default) and no position
+/// given (0, 0). A position typed in, or Placement "At the position", puts it there.
+pub fn wants_free_spot(params: &Value) -> Result<bool, String> {
+    let empty = Map::new();
+    let p = params.as_object().unwrap_or(&empty);
+    let free = match p.get("placement") {
+        None | Some(Value::Null) => true,
+        Some(Value::String(s)) if s.to_ascii_lowercase().starts_with("free") => true,
+        Some(Value::String(s)) if s.to_ascii_lowercase().starts_with("at") => false,
+        _ => return Err("placement must be \"Free spot\" or \"At the position\"".into()),
+    };
+    Ok(free && get_origin(p)? == [0.0, 0.0])
+}
+
+/// The size of the ground a new part takes from its corner (mm, X and Y): a bin with its lid
+/// beside it, a base plate with its filler.
+pub fn footprint(entry: &str, params: &Value) -> Result<[f64; 2], String> {
+    match entry {
+        "bin" => {
+            let o = parse_bin(params)?;
+            let [w, d, _] = bin_size(&o);
+            let lid = if o.lid == Lid::None { 0.0 } else { geometry::LID_GAP + w };
+            Ok([w + 2.0 * o.clearance + lid, d + 2.0 * o.clearance])
+        }
+        _ => {
+            let o = parse_baseplate(params)?;
+            let [fl, fr, ff, fb] = o.filler;
+            Ok([o.pitch[0] * o.nx as f64 + fl + fr, o.pitch[1] * o.ny as f64 + ff + fb])
+        }
+    }
+}
+
+/// The free spot for a part `size` big: the corner on the 42 mm grid from the origin, nearest the
+/// origin, where it covers none of the boxes `taken` ([x0, y0, x1, y1], seen from above).
+pub fn free_spot(size: [f64; 2], taken: &[[f64; 4]]) -> [f64; 2] {
+    let inset = 0.1; // a neighbour exactly on the next grid line is no overlap
+    let free = |x: f64, y: f64| !taken.iter().any(|&[x0, y0, x1, y1]|
+        x + inset < x1 && x + size[0] - inset > x0 && y + inset < y1 && y + size[1] - inset > y0);
+    let mut spots: Vec<(u32, u32)> = (0..60).flat_map(|i| (0..60).map(move |j| (i, j))).collect();
+    spots.sort_by_key(|&(i, j)| (i * i + j * j, j));
+    spots.into_iter().map(|(i, j)| [PITCH * i as f64, PITCH * j as f64]).find(|&[x, y]| free(x, y)).unwrap_or([0.0, 0.0])
+}
+
 fn get_origin(p: &Map<String, Value>) -> Result<[f64; 2], String> {
     // The desktop dialog sends position_x / position_y (it draws no list fields);
     // scripts may also use origin_x / origin_y or origin: [x, y].
@@ -1551,6 +1594,20 @@ mod guest {
             }
             lift = z;
         }
+        // a new bin or plate goes on a free spot, clear of what is already there
+        if replaces.is_none() && matches!(entry, "bin" | "baseplate") && wants_free_spot(&params).map_err(&invalid)? {
+            let size = footprint(entry, &params).map_err(&invalid)?;
+            let m = host("inspect.measure", json!({})).map_err(&invalid)?;
+            let taken: Vec<[f64; 4]> = m["bodies"].as_array().into_iter().flatten().filter_map(|b| {
+                let (lo, hi) = (&b["bbox"]["min"], &b["bbox"]["max"]);
+                Some([lo[0].as_f64()?, lo[1].as_f64()?, hi[0].as_f64()?, hi[1].as_f64()?])
+            }).collect();
+            let [x, y] = free_spot(size, &taken);
+            if [x, y] != [0.0, 0.0] {
+                params["position_x"] = json!(x);
+                params["position_y"] = json!(y);
+            }
+        }
         // the real run builds the holes; a preview only has to show the shape
         if matches!(entry, "bin" | "baseplate") && host("plugin.preview", json!({})).is_ok_and(|r| r["preview"] == true) {
             params = preview_params(&params);
@@ -2613,6 +2670,22 @@ mod tests {
         assert_eq!(edit_fields(&json!({})).unwrap()["leave_out"], "-");
         assert_eq!(apply_edits(&json!({"leave_out": "2-2"}), &json!({"leave_out": ""}))["leave_out"], "2-2");
         assert_eq!(apply_edits(&json!({"leave_out": "2-2"}), &json!({"leave_out": "-"}))["leave_out"], "");
+    }
+
+    #[test]
+    fn a_new_part_goes_on_the_nearest_free_spot() {
+        // nothing there: the origin; a bin at the origin: the next grid line along X
+        assert_eq!(free_spot([41.5, 41.5], &[]), [0.0, 0.0]);
+        assert_eq!(free_spot([41.5, 41.5], &[[0.25, 0.25, 41.75, 41.75]]), [42.0, 0.0]);
+        // a wide part needs room for all of it
+        assert_eq!(free_spot([126.0, 42.0], &[[50.0, 0.0, 60.0, 10.0]]), [0.0, 42.0]);
+        // only with no position given, and Placement Free spot
+        assert!(wants_free_spot(&json!({})).unwrap() && wants_free_spot(&json!({"position_x": 0})).unwrap());
+        assert!(!wants_free_spot(&json!({"position_x": 5})).unwrap());
+        assert!(!wants_free_spot(&json!({"placement": "At the position"})).unwrap());
+        // a lid beside the bin takes room too
+        assert_eq!(footprint("bin", &json!({"width": 2, "lid": "Flat"})).unwrap(), [84.0 + 10.0 + 83.5, 42.0]);
+        assert_eq!(footprint("baseplate", &json!({"width": 2, "depth": 1, "filler_left": 5})).unwrap(), [89.0, 42.0]);
     }
 
     #[test]

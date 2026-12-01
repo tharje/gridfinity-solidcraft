@@ -52,6 +52,7 @@
       "filler_right": {"type": "number", "title": "Filler right", "description": "Wall moved out on the right (+X), over a baseplate's filler. Flat bottom there, wide ones need support. 0 = none", "minimum": 0, "maximum": 200, "default": 0, "unit": "mm"},
       "filler_front": {"type": "number", "title": "Filler front", "description": "Wall moved out on the front (-Y), over a baseplate's filler. Flat bottom there, wide ones need support. 0 = none", "minimum": 0, "maximum": 200, "default": 0, "unit": "mm"},
       "filler_back": {"type": "number", "title": "Filler back", "description": "Wall moved out on the back (+Y), over a baseplate's filler. Flat bottom there, wide ones need support. 0 = none", "minimum": 0, "maximum": 200, "default": 0, "unit": "mm"},
+      "placement": {"type": "string", "title": "Placement", "description": "Free spot: with Position X and Y at 0, the bin goes on the free spot nearest the origin, on the 42 mm grid, clear of what is already in the design. At the position: always at Position X and Y", "enum": ["Free spot", "At the position"], "default": "Free spot"},
       "position_x": {"type": "number", "title": "Position X", "description": "Corner of the bin, filler included", "default": 0, "unit": "mm"},
       "position_y": {"type": "number", "title": "Position Y", "description": "Corner of the bin, filler included", "default": 0, "unit": "mm"},
       "title": {"type": "string", "title": "Body name", "description": "Leave empty for an automatic name with the real size, e.g. Gridfinity bin 2x1x3 (83.5 x 41.5 x 25.1 mm): less the 0.5 mm gap, with filler and stacking lip", "maxLength": 60}
@@ -83,6 +84,7 @@
       "filler_right": {"type": "number", "title": "Filler right", "description": "Strip on the right (+X) side, to fill out a drawer (see Leftover space). 0 = none", "minimum": 0, "maximum": 200, "default": 0, "unit": "mm"},
       "filler_front": {"type": "number", "title": "Filler front", "description": "Strip on the front (-Y) side, to fill out a drawer (see Leftover space). 0 = none", "minimum": 0, "maximum": 200, "default": 0, "unit": "mm"},
       "filler_back": {"type": "number", "title": "Filler back", "description": "Strip on the back (+Y) side, to fill out a drawer (see Leftover space). 0 = none", "minimum": 0, "maximum": 200, "default": 0, "unit": "mm"},
+      "placement": {"type": "string", "title": "Placement", "description": "Free spot: with Position X and Y at 0, the plate goes on the free spot nearest the origin, on the 42 mm grid, clear of what is already in the design. At the position: always at Position X and Y", "enum": ["Free spot", "At the position"], "default": "Free spot"},
       "position_x": {"type": "number", "title": "Position X", "description": "Corner of the baseplate", "default": 0, "unit": "mm"},
       "position_y": {"type": "number", "title": "Position Y", "description": "Corner of the baseplate", "default": 0, "unit": "mm"},
       "title": {"type": "string", "title": "Body name", "description": "Leave empty for an automatic name", "maxLength": 60}

@@ -152,7 +152,7 @@ pub enum Lid {
 
 /// The lid's plate above its plug (mm), and the gap between the bin and the lid made beside it.
 const LID_PLATE: f64 = 2.0;
-const LID_GAP: f64 = 10.0;
+pub(crate) const LID_GAP: f64 = 10.0;
 /// A flat lid's hollow plug: the ring's thickness at its tip.
 const LID_RING: f64 = 1.6;
 /// A stackable lid's grid: the wall left at the edge where its pockets' tops stop (mm).
