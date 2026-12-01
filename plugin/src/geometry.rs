@@ -1219,6 +1219,7 @@ pub fn baseplate_piece(o: &BaseplateOptions) -> crate::plate::Piece {
         round: [true; 4],
         tabs: [false; 2],
         sockets: [false; 2],
+        fit: crate::plate::CLEARANCE,
         make_cell: true,
         cuts: left_out_rects(o, corner),
         round_cuts: true,

@@ -21,8 +21,10 @@ pub const TAB_DEPTH: f64 = 1.8;
 pub const TAB_NECK: f64 = 3.0;
 pub const TAB_HEAD: f64 = 4.5;
 /// Gap left around a tab in the socket it fits into (mm, each side and at its end), and above
-/// it, so the piece with the sockets still sits flat.
+/// it, so the piece with the sockets still sits flat. The side gap is the piece's `fit`, this by
+/// default; at most MAX_FIT, so tab and gap stay inside the 2.15 mm wall.
 pub const CLEARANCE: f64 = 0.15;
+pub const MAX_FIT: f64 = 0.3;
 pub const CLEARANCE_TOP: f64 = 0.15;
 /// Tabs and sockets lean in towards the top, so a tab that comes down a little off finds its
 /// socket by itself instead of bending the socket's edge (an open frame's thin edges bent and
@@ -138,6 +140,8 @@ pub struct Piece {
     /// Tabs on the right and back seams, sockets on the left and front ones.
     pub tabs: [bool; 2],
     pub sockets: [bool; 2],
+    /// Gap round a tab in its socket (mm, each side and at its end; CLEARANCE by default).
+    pub fit: f64,
     /// Make the first cell (else a body of this name already holds it, see `first_cell`).
     pub make_cell: bool,
     /// Rectangles cut out of the piece at the end ([x0, y0, x1, y1]): the cells left out.
@@ -257,7 +261,7 @@ pub fn piece_commands_seeded(out: &mut Vec<Value>, p: &Piece, seeds: &mut Seeds)
         out.push(cmd("solid.combine", json!({"target": b, "tools": strips, "operation": "join"})));
     }
     let tab_h = tab_height(h);
-    let (gap, lean) = (CLEARANCE, Some(lean(tab_h)));
+    let (gap, lean) = (p.fit, Some(lean(tab_h)));
     let row_c = y0 + py / 2.0;
     if p.sockets[0] {
         sketch(out, 0.0, &n("Sockets X"), vec![polygon(&joint_shape(0, x0 - fl, row_c, gap))]);

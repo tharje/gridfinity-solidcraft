@@ -751,6 +751,7 @@ pub fn parse_drawer(params: &Value) -> Result<DrawerOptions, String> {
         name: get_name(p, &format!("Gridfinity{half} drawer {}x{}", drawer[0], drawer[1]))?,
         piece,
         dovetails: get_b(p, &["dovetails"], true)?,
+        dovetail_fit: get_mm(p, "dovetail_fit", plate::CLEARANCE, 0.05, plate::MAX_FIT)?,
         leave_out: get_leave_out(p, u32::MAX, u32::MAX, "drawer")?,
         outline: p.get("floor_outline").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|s| {
             let pt = |q: &Value| Some([q.get(0)?.as_f64()?, q.get(1)?.as_f64()?]);
@@ -1965,6 +1966,9 @@ mod tests {
         assert_eq!(parse_drawer(&json!({"floor": []})).unwrap().gap, LAYOUT_GAP);
         assert_eq!(parse_drawer(&json!({})).unwrap().gap, LAYOUT_GAP);
         assert!(parse_drawer(&json!({})).unwrap().dovetails);
+        assert_eq!(parse_drawer(&json!({})).unwrap().dovetail_fit, plate::CLEARANCE);
+        assert_eq!(parse_drawer(&json!({"dovetail_fit": 0.25})).unwrap().dovetail_fit, 0.25);
+        assert!(parse_drawer(&json!({"dovetail_fit": 0.4})).is_err());
         assert!(!parse_drawer(&json!({"dovetails": false})).unwrap().dovetails);
     }
 

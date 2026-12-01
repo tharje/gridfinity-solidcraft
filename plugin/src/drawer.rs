@@ -49,6 +49,8 @@ pub struct DrawerOptions {
     pub piece: u32,
     /// Dovetail tabs between pieces. Off: straight cuts along the grid (no lock).
     pub dovetails: bool,
+    /// Gap round each tab in its socket (mm): more for a looser fit.
+    pub dovetail_fit: f64,
     /// Cells left out, across the whole drawer: column and row from 1, from the front left.
     pub leave_out: Vec<[u32; 2]>,
     /// The outline of a picked floor that isn't a rectangle, as segments seen from above (else
@@ -225,6 +227,7 @@ pub fn pieces(o: &DrawerOptions, pl: &DrawerPlan) -> Vec<Piece> {
                 round: [left && front, right && front, right && back, left && back],
                 tabs: [o.dovetails && !right, o.dovetails && !back],
                 sockets: [o.dovetails && !left, o.dovetails && !front],
+                fit: o.dovetail_fit,
                 make_cell: false,
                 cuts: Vec::new(),
                 round_cuts: false,
@@ -819,7 +822,7 @@ mod tests {
 
     fn opts(drawer: [f64; 2], bed: [f64; 2]) -> DrawerOptions {
         DrawerOptions { drawer, bed, pitch: [PITCH; 2], filler: [Filler::Even; 2], half_cells: false, open: false, skeleton: false, magnets: false, magnet: MAGNET, screws: false,
-                        origin: [0.0, 0.0], gap: LAYOUT_GAP, name: "Drawer".into(), piece: 0, dovetails: true, leave_out: vec![], outline: vec![] }
+                        origin: [0.0, 0.0], gap: LAYOUT_GAP, name: "Drawer".into(), piece: 0, dovetails: true, dovetail_fit: crate::plate::CLEARANCE, leave_out: vec![], outline: vec![] }
     }
 
     #[test]
@@ -903,6 +906,20 @@ mod tests {
     }
 
     #[test]
+    fn dovetail_fit_widens_the_sockets() {
+        let socket_width = |fit: f64| {
+            let o = DrawerOptions { dovetail_fit: fit, ..opts([400.0, 200.0], [256.0, 256.0]) };
+            let (_, c) = drawer_commands(&o).unwrap();
+            let i = c.iter().position(|v| v["command"] == "sketch.create" && v["params"]["name"].as_str().unwrap().ends_with("Sockets X")).unwrap();
+            let pts = c[i + 1]["params"]["points"].as_array().unwrap().clone();
+            let ys: Vec<f64> = pts.iter().map(|p| p[1].as_f64().unwrap()).collect();
+            ys.iter().cloned().fold(f64::MIN, f64::max) - ys.iter().cloned().fold(f64::MAX, f64::min)
+        };
+        let (a, b) = (socket_width(CLEARANCE), socket_width(0.25));
+        assert!(b > a + 0.19, "{a} {b}");
+    }
+
+    #[test]
     fn dovetails_off_omits_tabs_and_sockets() {
         let o = DrawerOptions { dovetails: false, ..opts([400.0, 200.0], [256.0, 256.0]) };
         let (_, c) = drawer_commands(&o).unwrap();
@@ -936,7 +953,7 @@ mod more_tests {
     #[test]
     fn a_big_drawer_stays_under_the_call_limit() {
         let o = DrawerOptions { drawer: [600.0, 500.0], bed: [256.0, 256.0], pitch: [PITCH; 2], filler: [Filler::Even; 2], half_cells: false,
-                                open: false, skeleton: false, magnets: true, magnet: MAGNET, screws: true, origin: [0.0, 0.0], gap: LAYOUT_GAP, name: "D".into(), piece: 0, dovetails: true, leave_out: vec![], outline: vec![] };
+                                open: false, skeleton: false, magnets: true, magnet: MAGNET, screws: true, origin: [0.0, 0.0], gap: LAYOUT_GAP, name: "D".into(), piece: 0, dovetails: true, dovetail_fit: crate::plate::CLEARANCE, leave_out: vec![], outline: vec![] };
         let (pl, c) = drawer_commands(&o).unwrap();
         assert_eq!((pl.axes[0].cells, pl.axes[1].cells), (14, 11));
         assert!(c.len() <= MAX_CALLS, "{} calls", c.len());
@@ -971,7 +988,7 @@ mod more_tests {
         assert_eq!((a.filler_low, a.filler_high), (6.0, 6.0));
         // the half cells are cut only into the pieces on that side
         let o = DrawerOptions { drawer: [400.0, 300.0], bed: [256.0, 256.0], pitch: [PITCH; 2], filler: [Filler::Even; 2], half_cells: true,
-                                open: false, skeleton: false, magnets: false, magnet: MAGNET, screws: false, origin: [0.0, 0.0], gap: LAYOUT_GAP, name: "D".into(), piece: 0, dovetails: true, leave_out: vec![], outline: vec![] };
+                                open: false, skeleton: false, magnets: false, magnet: MAGNET, screws: false, origin: [0.0, 0.0], gap: LAYOUT_GAP, name: "D".into(), piece: 0, dovetails: true, dovetail_fit: crate::plate::CLEARANCE, leave_out: vec![], outline: vec![] };
         let (_, c) = drawer_commands(&o).unwrap();
         let named = |end: &str| c.iter().filter(|v| v["command"] == "sketch.create" && v["params"]["name"].as_str().unwrap().contains(end)).count();
         // 400 x 300: 9 x 7 cells, 22 and 6 mm over: half cells along X only, on the right pieces
@@ -990,7 +1007,7 @@ mod more_tests {
         let pts = [[0.0, 0.0], [300.0, 0.0], [300.0, 200.0], [200.0, 200.0], [200.0, 120.0], [100.0, 120.0], [100.0, 200.0], [0.0, 200.0]];
         let outline: Vec<[[f64; 2]; 2]> = (0..pts.len()).map(|k| [pts[k], pts[(k + 1) % pts.len()]]).collect();
         let o = DrawerOptions { drawer: [299.5, 199.5], bed: [256.0, 256.0], pitch: [PITCH; 2], filler: [Filler::Even; 2], half_cells: false,
-                                open: false, skeleton: false, magnets: false, magnet: MAGNET, screws: false, origin: [0.25, 0.25], gap: 0.0, name: "D".into(), piece: 0, dovetails: true, leave_out: vec![], outline: vec![] };
+                                open: false, skeleton: false, magnets: false, magnet: MAGNET, screws: false, origin: [0.25, 0.25], gap: 0.0, name: "D".into(), piece: 0, dovetails: true, dovetail_fit: crate::plate::CLEARANCE, leave_out: vec![], outline: vec![] };
         let off = cells_off_floor(&o, &outline, 0.25).unwrap();
         // 7 x 4 cells from x 3.5 and y 15.5: columns 3 to 5 reach into the notch above y 120 (rows 3 and 4)
         assert_eq!(off, vec![[3, 3], [3, 4], [4, 3], [4, 4], [5, 3], [5, 4]]);
@@ -1022,7 +1039,7 @@ mod more_tests {
     #[test]
     fn many_pieces_fit_in_one_long_job() {
         let o = DrawerOptions { drawer: [1000.0, 1000.0], bed: [100.0, 100.0], pitch: [PITCH; 2], filler: [Filler::Even; 2], half_cells: false,
-                                open: false, skeleton: false, magnets: false, magnet: MAGNET, screws: false, origin: [0.0, 0.0], gap: LAYOUT_GAP, name: "D".into(), piece: 0, dovetails: true, leave_out: vec![], outline: vec![] };
+                                open: false, skeleton: false, magnets: false, magnet: MAGNET, screws: false, origin: [0.0, 0.0], gap: LAYOUT_GAP, name: "D".into(), piece: 0, dovetails: true, dovetail_fit: crate::plate::CLEARANCE, leave_out: vec![], outline: vec![] };
         let (pl, c) = drawer_commands(&o).unwrap();
         assert_eq!(pl.axes[0].pieces.len() * pl.axes[1].pieces.len(), 169);
         assert!(c.len() <= MAX_CALLS, "{} calls", c.len());
