@@ -730,6 +730,7 @@ pub fn parse_drawer(params: &Value) -> Result<DrawerOptions, String> {
         gap: if picked_floor(params).is_some() || p.get("floor_outline").is_some_and(|v| v.is_array()) { 0.0 } else { LAYOUT_GAP },
         name: get_name(p, &format!("Gridfinity{half} drawer {}x{}", drawer[0], drawer[1]))?,
         piece,
+        dovetails: get_b(p, &["dovetails"], true)?,
         leave_out: get_leave_out(p, u32::MAX, u32::MAX, "drawer")?,
         outline: p.get("floor_outline").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|s| {
             let pt = |q: &Value| Some([q.get(0)?.as_f64()?, q.get(1)?.as_f64()?]);
@@ -1900,6 +1901,8 @@ mod tests {
         assert_eq!(parse_drawer(&p).unwrap().gap, 0.0);
         assert_eq!(parse_drawer(&json!({"floor": []})).unwrap().gap, LAYOUT_GAP);
         assert_eq!(parse_drawer(&json!({})).unwrap().gap, LAYOUT_GAP);
+        assert!(parse_drawer(&json!({})).unwrap().dovetails);
+        assert!(!parse_drawer(&json!({"dovetails": false})).unwrap().dovetails);
     }
 
     #[test]

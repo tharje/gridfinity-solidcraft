@@ -186,7 +186,9 @@ one undo step, editable afterwards, and they keep working without the plugin.
   evenly as it can. The pieces lock together with dovetail tabs (0.15 mm clearance), which
   sit low in the wall between pockets so they don't show; the piece with the sockets goes on from
   above. Tabs and sockets lean in towards the top (0.67 mm over the tab's height), so a tab that
-  comes down a little off finds its socket by itself instead of bending its edge.
+  comes down a little off finds its socket by itself instead of bending its edge. **Dovetail tabs**
+  (`dovetails`, on by default) turns this off: pieces are cut straight along the grid, with no
+  lock, for printers that cannot print the tabs cleanly.
 
   It runs as a long job (SolidCraft 0.48): it may take up to ten minutes, shows its progress at
   the bottom right of the view, and its red X cancels it and leaves the design as it was. So a big

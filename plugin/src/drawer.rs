@@ -45,6 +45,8 @@ pub struct DrawerOptions {
     pub name: String,
     /// Build only this piece (numbered across X, then Y, from 1), or all of them (0).
     pub piece: u32,
+    /// Dovetail tabs between pieces. Off: straight cuts along the grid (no lock).
+    pub dovetails: bool,
     /// Cells left out, across the whole drawer: column and row from 1, from the front left.
     pub leave_out: Vec<[u32; 2]>,
     /// The outline of a picked floor that isn't a rectangle, as segments seen from above (else
@@ -60,6 +62,8 @@ pub struct AxisPlan {
     pub filler_high: f64,
     /// Cells in each piece, low to high.
     pub pieces: Vec<u32>,
+    /// Extra width on every piece except the last: dovetail tab depth, or 0.
+    pub tab: f64,
 }
 
 impl AxisPlan {
@@ -74,18 +78,18 @@ impl AxisPlan {
         v
     }
 
-    /// Size of each piece including the tabs on its high side.
+    /// Size of each piece including the tabs on its high side (`tab` is 0 with no dovetails).
     pub fn widths(&self, pitch: f64) -> Vec<f64> {
         let e = self.edges(pitch);
         let last = self.pieces.len() - 1;
-        (0..=last).map(|i| e[i + 1] - e[i] + if i < last { TAB_DEPTH } else { 0.0 }).collect()
+        (0..=last).map(|i| e[i + 1] - e[i] + if i < last { self.tab } else { 0.0 }).collect()
     }
 }
 
 /// Split one axis: the fewest pieces that fit `bed`, then the most even sizes. Errors say what
 /// to change. With `half` and room for a half cell (21 mm), the half cells go on one side: the
 /// one `filler` names, or for `Even` the high side, with what is left over split evenly.
-pub fn plan_axis(size: f64, pitch: f64, bed: f64, filler: Filler, half: bool, axis: &str) -> Result<AxisPlan, String> {
+pub fn plan_axis(size: f64, pitch: f64, bed: f64, filler: Filler, half: bool, tab: f64, axis: &str) -> Result<AxisPlan, String> {
     let n = ((size + 1e-9) / pitch).floor() as u32;
     if n == 0 {
         return Err(format!("the drawer's {axis} ({size} mm) is smaller than one cell ({pitch} mm)"));
@@ -107,7 +111,7 @@ pub fn plan_axis(size: f64, pitch: f64, bed: f64, filler: Filler, half: bool, ax
         if j == n {
             w += hi;
         } else {
-            w += TAB_DEPTH;
+            w += tab;
         }
         w
     };
@@ -144,7 +148,7 @@ pub fn plan_axis(size: f64, pitch: f64, bed: f64, filler: Filler, half: bool, ax
                 p -= 1;
             }
             pieces.reverse();
-            return Ok(AxisPlan { cells: n, filler_low: lo, filler_high: hi, pieces });
+            return Ok(AxisPlan { cells: n, filler_low: lo, filler_high: hi, pieces, tab });
         }
     }
     Err(format!(
@@ -162,8 +166,8 @@ pub struct DrawerPlan {
 pub fn plan(o: &DrawerOptions) -> Result<DrawerPlan, String> {
     Ok(DrawerPlan {
         axes: [
-            plan_axis(o.drawer[0], o.pitch[0], o.bed[0], o.filler[0], o.half_cells, "width")?,
-            plan_axis(o.drawer[1], o.pitch[1], o.bed[1], o.filler[1], o.half_cells, "depth")?,
+            plan_axis(o.drawer[0], o.pitch[0], o.bed[0], o.filler[0], o.half_cells, if o.dovetails { TAB_DEPTH } else { 0.0 }, "width")?,
+            plan_axis(o.drawer[1], o.pitch[1], o.bed[1], o.filler[1], o.half_cells, if o.dovetails { TAB_DEPTH } else { 0.0 }, "depth")?,
         ],
     })
 }
@@ -216,8 +220,8 @@ pub fn pieces(o: &DrawerOptions, pl: &DrawerPlan) -> Vec<Piece> {
                 ],
                 half_cells: o.half_cells,
                 round: [left && front, right && front, right && back, left && back],
-                tabs: [!right, !back],
-                sockets: [!left, !front],
+                tabs: [o.dovetails && !right, o.dovetails && !back],
+                sockets: [o.dovetails && !left, o.dovetails && !front],
                 make_cell: false,
                 cuts: Vec::new(),
                 round_cuts: false,
@@ -812,7 +816,7 @@ mod tests {
 
     fn opts(drawer: [f64; 2], bed: [f64; 2]) -> DrawerOptions {
         DrawerOptions { drawer, bed, pitch: [PITCH; 2], filler: [Filler::Even; 2], half_cells: false, open: false, magnets: false, magnet: MAGNET, screws: false,
-                        origin: [0.0, 0.0], gap: LAYOUT_GAP, name: "Drawer".into(), piece: 0, leave_out: vec![], outline: vec![] }
+                        origin: [0.0, 0.0], gap: LAYOUT_GAP, name: "Drawer".into(), piece: 0, dovetails: true, leave_out: vec![], outline: vec![] }
     }
 
     #[test]
@@ -837,7 +841,7 @@ mod tests {
 
     #[test]
     fn cells_and_filler() {
-        let a = plan_axis(400.0, 42.0, 256.0, Filler::Even, false, "width").unwrap();
+        let a = plan_axis(400.0, 42.0, 256.0, Filler::Even, false, TAB_DEPTH, "width").unwrap();
         assert_eq!(a.cells, 9);
         assert!((a.filler_low - 11.0).abs() < 1e-9 && (a.filler_high - 11.0).abs() < 1e-9);
         // 9 cells in two pieces, as even as the filler allows: 4 + 5 (the 4 has filler and a tab)
@@ -846,24 +850,24 @@ mod tests {
         assert!(a.widths(42.0).iter().all(|&w| w <= 256.0));
         let e = a.edges(42.0);
         assert_eq!((e[0], *e.last().unwrap()), (0.0, 400.0));
-        let low = plan_axis(400.0, 42.0, 256.0, Filler::Low, false, "width").unwrap();
+        let low = plan_axis(400.0, 42.0, 256.0, Filler::Low, false, TAB_DEPTH, "width").unwrap();
         assert_eq!((low.filler_low, low.filler_high), (22.0, 0.0));
     }
 
     #[test]
     fn fits_in_one_piece_when_it_can() {
-        let a = plan_axis(250.0, 42.0, 256.0, Filler::Even, false, "width").unwrap();
+        let a = plan_axis(250.0, 42.0, 256.0, Filler::Even, false, TAB_DEPTH, "width").unwrap();
         assert_eq!(a.pieces, vec![5]);
         // the most even split: 10 cells on a 180 mm bed -> 4 + 3 + 3 or similar, never 4 + 4 + 2
-        let b = plan_axis(420.0, 42.0, 180.0, Filler::Even, false, "width").unwrap();
+        let b = plan_axis(420.0, 42.0, 180.0, Filler::Even, false, TAB_DEPTH, "width").unwrap();
         assert_eq!(b.pieces.len(), 3);
         assert!(b.pieces.iter().max().unwrap() - b.pieces.iter().min().unwrap() <= 1);
     }
 
     #[test]
     fn errors_say_what_is_wrong() {
-        assert!(plan_axis(30.0, 42.0, 256.0, Filler::Even, false, "width").unwrap_err().contains("smaller than one cell"));
-        assert!(plan_axis(300.0, 42.0, 40.0, Filler::Even, false, "width").unwrap_err().contains("doesn't fit"));
+        assert!(plan_axis(30.0, 42.0, 256.0, Filler::Even, false, TAB_DEPTH, "width").unwrap_err().contains("smaller than one cell"));
+        assert!(plan_axis(300.0, 42.0, 40.0, Filler::Even, false, TAB_DEPTH, "width").unwrap_err().contains("doesn't fit"));
     }
 
     #[test]
@@ -895,6 +899,16 @@ mod tests {
         assert!(drawer_commands(&o).unwrap_err().contains("2 pieces"));
     }
 
+    #[test]
+    fn dovetails_off_omits_tabs_and_sockets() {
+        let o = DrawerOptions { dovetails: false, ..opts([400.0, 200.0], [256.0, 256.0]) };
+        let (_, c) = drawer_commands(&o).unwrap();
+        assert!(!sketches_named(&c, "Tabs X") && !sketches_named(&c, "Sockets X"));
+        assert!(!sketches_named(&c, "Tabs Y") && !sketches_named(&c, "Sockets Y"));
+        let ps = pieces(&o, &plan(&o).unwrap());
+        assert!(ps.iter().all(|p| p.tabs == [false, false] && p.sockets == [false, false]));
+    }
+
     fn sketches_named(c: &[Value], end: &str) -> bool {
         c.iter().any(|v| v["command"] == "sketch.create" && v["params"]["name"].as_str().unwrap().ends_with(end))
     }
@@ -919,7 +933,7 @@ mod more_tests {
     #[test]
     fn a_big_drawer_stays_under_the_call_limit() {
         let o = DrawerOptions { drawer: [600.0, 500.0], bed: [256.0, 256.0], pitch: [PITCH; 2], filler: [Filler::Even; 2], half_cells: false,
-                                open: false, magnets: true, magnet: MAGNET, screws: true, origin: [0.0, 0.0], gap: LAYOUT_GAP, name: "D".into(), piece: 0, leave_out: vec![], outline: vec![] };
+                                open: false, magnets: true, magnet: MAGNET, screws: true, origin: [0.0, 0.0], gap: LAYOUT_GAP, name: "D".into(), piece: 0, dovetails: true, leave_out: vec![], outline: vec![] };
         let (pl, c) = drawer_commands(&o).unwrap();
         assert_eq!((pl.axes[0].cells, pl.axes[1].cells), (14, 11));
         assert!(c.len() <= MAX_CALLS, "{} calls", c.len());
@@ -945,16 +959,16 @@ mod more_tests {
     #[test]
     fn half_cells_go_where_the_leftover_space_is() {
         // 400 mm: 9 cells and 22 mm over, a half cell on the right and 0.5 mm solid on each side
-        let a = plan_axis(400.0, PITCH, 256.0, Filler::Even, true, "width").unwrap();
+        let a = plan_axis(400.0, PITCH, 256.0, Filler::Even, true, TAB_DEPTH, "width").unwrap();
         assert!((a.filler_low - 0.5).abs() < 1e-9 && (a.filler_high - 21.5).abs() < 1e-9);
-        let a = plan_axis(400.0, PITCH, 256.0, Filler::Low, true, "width").unwrap();
+        let a = plan_axis(400.0, PITCH, 256.0, Filler::Low, true, TAB_DEPTH, "width").unwrap();
         assert_eq!((a.filler_low, a.filler_high), (22.0, 0.0));
         // too little room: as before
-        let a = plan_axis(390.0, PITCH, 256.0, Filler::Even, true, "width").unwrap();
+        let a = plan_axis(390.0, PITCH, 256.0, Filler::Even, true, TAB_DEPTH, "width").unwrap();
         assert_eq!((a.filler_low, a.filler_high), (6.0, 6.0));
         // the half cells are cut only into the pieces on that side
         let o = DrawerOptions { drawer: [400.0, 300.0], bed: [256.0, 256.0], pitch: [PITCH; 2], filler: [Filler::Even; 2], half_cells: true,
-                                open: false, magnets: false, magnet: MAGNET, screws: false, origin: [0.0, 0.0], gap: LAYOUT_GAP, name: "D".into(), piece: 0, leave_out: vec![], outline: vec![] };
+                                open: false, magnets: false, magnet: MAGNET, screws: false, origin: [0.0, 0.0], gap: LAYOUT_GAP, name: "D".into(), piece: 0, dovetails: true, leave_out: vec![], outline: vec![] };
         let (_, c) = drawer_commands(&o).unwrap();
         let named = |end: &str| c.iter().filter(|v| v["command"] == "sketch.create" && v["params"]["name"].as_str().unwrap().contains(end)).count();
         // 400 x 300: 9 x 7 cells, 22 and 6 mm over: half cells along X only, on the right pieces
@@ -973,7 +987,7 @@ mod more_tests {
         let pts = [[0.0, 0.0], [300.0, 0.0], [300.0, 200.0], [200.0, 200.0], [200.0, 120.0], [100.0, 120.0], [100.0, 200.0], [0.0, 200.0]];
         let outline: Vec<[[f64; 2]; 2]> = (0..pts.len()).map(|k| [pts[k], pts[(k + 1) % pts.len()]]).collect();
         let o = DrawerOptions { drawer: [299.5, 199.5], bed: [256.0, 256.0], pitch: [PITCH; 2], filler: [Filler::Even; 2], half_cells: false,
-                                open: false, magnets: false, magnet: MAGNET, screws: false, origin: [0.25, 0.25], gap: 0.0, name: "D".into(), piece: 0, leave_out: vec![], outline: vec![] };
+                                open: false, magnets: false, magnet: MAGNET, screws: false, origin: [0.25, 0.25], gap: 0.0, name: "D".into(), piece: 0, dovetails: true, leave_out: vec![], outline: vec![] };
         let off = cells_off_floor(&o, &outline, 0.25).unwrap();
         // 7 x 4 cells from x 3.5 and y 15.5: columns 3 to 5 reach into the notch above y 120 (rows 3 and 4)
         assert_eq!(off, vec![[3, 3], [3, 4], [4, 3], [4, 4], [5, 3], [5, 4]]);
@@ -1005,7 +1019,7 @@ mod more_tests {
     #[test]
     fn many_pieces_fit_in_one_long_job() {
         let o = DrawerOptions { drawer: [1000.0, 1000.0], bed: [100.0, 100.0], pitch: [PITCH; 2], filler: [Filler::Even; 2], half_cells: false,
-                                open: false, magnets: false, magnet: MAGNET, screws: false, origin: [0.0, 0.0], gap: LAYOUT_GAP, name: "D".into(), piece: 0, leave_out: vec![], outline: vec![] };
+                                open: false, magnets: false, magnet: MAGNET, screws: false, origin: [0.0, 0.0], gap: LAYOUT_GAP, name: "D".into(), piece: 0, dovetails: true, leave_out: vec![], outline: vec![] };
         let (pl, c) = drawer_commands(&o).unwrap();
         assert_eq!(pl.axes[0].pieces.len() * pl.axes[1].pieces.len(), 169);
         assert!(c.len() <= MAX_CALLS, "{} calls", c.len());
