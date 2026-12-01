@@ -248,7 +248,8 @@ pub fn parse_bin(params: &Value) -> Result<BinOptions, String> {
         Some(Value::String(s)) if s.to_ascii_lowercase().starts_with("raised") => "raised",
         Some(Value::String(s)) if s.to_ascii_lowercase().starts_with("flush") => "flush",
         Some(Value::String(s)) if s.to_ascii_lowercase().starts_with("outline") => "outline",
-        _ => return Err("Label text style must be \"Raised\", \"Flush (inlaid)\" or \"Outline (one layer, multicolour)\"".into()),
+        Some(Value::String(s)) if s.to_ascii_lowercase().starts_with("engrave") => "engraved",
+        _ => return Err("Label text style must be \"Raised\", \"Flush (inlaid)\", \"Engraved (cut into the tab)\" or \"Outline (one layer, multicolour)\"".into()),
     };
     // text goes on a tab chosen for Printed text: one for a sticker, or none, has none
     if chosen && (!label || sticker) {
@@ -277,6 +278,7 @@ pub fn parse_bin(params: &Value) -> Result<BinOptions, String> {
         text_size: get_mm(p, "inside_label_text_size", 0.0, 0.0, 20.0)?,
         text_height: if style == "outline" { geometry::OUTLINE_DEPTH } else { get_mm(p, "inside_label_text_height", 0.4, 0.1, 3.0)? },
         flush: style != "raised",
+        engraved: style == "engraved",
         outline: style == "outline",
         icon: match p.get("inside_label_icon") {
             None | Some(Value::Null) => None,
@@ -540,6 +542,8 @@ pub fn parse_baseplate(params: &Value) -> Result<BaseplateOptions, String> {
 
 /// The Outline label style as the form names it.
 pub const OUTLINE_STYLE: &str = "Outline (one layer, multicolour)";
+/// The Engraved label style as the form names it.
+pub const ENGRAVED_STYLE: &str = "Engraved (cut into the tab)";
 
 /// `compartments`: the compartments drawn with letters, a row at a time from the back, rows
 /// separated by / (or , ; |): "AAB/CDB" is a wide A and a tall B at the back, C and D in front.
@@ -1272,7 +1276,7 @@ pub fn edit_fields(params: &Value) -> Result<Value, String> {
         "inside_label_tab": if !o.label { "None" } else if o.sticker { "For sticker" } else { "Printed text" },
         "inside_label_tab_width": o.label_w,
         "inside_label_text": o.label_text.join("; "),
-        "inside_label_text_style": if o.outline { OUTLINE_STYLE } else if o.flush { "Flush (inlaid)" } else { "Raised" },
+        "inside_label_text_style": if o.outline { OUTLINE_STYLE } else if o.engraved { ENGRAVED_STYLE } else if o.flush { "Flush (inlaid)" } else { "Raised" },
         "inside_label_icon": o.icon.map_or("None", |i| icons::ICONS.iter().find(|x| x.0 == i).map_or("None", |x| x.1)),
         "inside_label_text_size": o.text_size, "inside_label_text_height": o.text_height,
         "inside_label_text_font": o.font,
@@ -2670,6 +2674,17 @@ mod tests {
         assert_eq!(edit_fields(&json!({})).unwrap()["leave_out"], "-");
         assert_eq!(apply_edits(&json!({"leave_out": "2-2"}), &json!({"leave_out": ""}))["leave_out"], "2-2");
         assert_eq!(apply_edits(&json!({"leave_out": "2-2"}), &json!({"leave_out": "-"}))["leave_out"], "");
+    }
+
+    #[test]
+    fn an_engraved_label_is_cut_into_the_tab_with_no_body_left() {
+        let (_, c) = plan("bin", &json!({"inside_label_tab": "Printed text", "inside_label_text": "M3", "inside_label_text_style": "Engraved (cut into the tab)"})).unwrap();
+        let cut = c.iter().find(|v| v["command"] == "solid.combine" && v["params"]["operation"] == "cut" && v["params"]["tools"][0].as_str().is_some_and(|t| t.ends_with(" Label"))).unwrap();
+        assert_eq!(cut["params"]["keep_tools"], json!(false));
+        assert!(!c.iter().any(|v| v["command"] == "appearance.assign"));
+        let o = parse_bin(&json!({"inside_label_text_style": "Engraved (cut into the tab)"})).unwrap();
+        assert!(o.engraved && o.flush && !o.outline);
+        assert_eq!(edit_fields(&json!({"inside_label_tab": "Printed text", "inside_label_text": "A", "inside_label_text_style": "Engraved"})).unwrap()["inside_label_text_style"], json!(ENGRAVED_STYLE));
     }
 
     #[test]

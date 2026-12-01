@@ -1,0 +1,22 @@
+{
+  "entry": "bin",
+  "params": {
+    "width": 2,
+    "depth": 1,
+    "height": 3,
+    "dividers_x": 1,
+    "inside_label_tab": "Printed text",
+    "inside_label_text": "[nut] M3;[washer] M4",
+    "inside_label_text_style": "Engraved (cut into the tab)",
+    "inside_label_text_height": 0.6
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 30133.854
+      }
+    },
+    "tolerance": 0.0001
+  }
+}

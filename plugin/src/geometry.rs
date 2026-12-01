@@ -98,6 +98,8 @@ pub struct BinOptions {
     pub text_height: f64,
     /// Label text sunk into the tab, its top flush with the tab, instead of standing up from it.
     pub flush: bool,
+    /// Engraved: cut into the tab, with no text body (flush is set too, for where it sits).
+    pub engraved: bool,
     /// Flush and one layer deep (OUTLINE_DEPTH), so a slicer prints it as the tab's top layer in
     /// another colour.
     pub outline: bool,
@@ -1140,11 +1142,13 @@ pub fn bin_commands(o: &BinOptions) -> Vec<Value> {
         cut["params"]["targets"] = json!([n("Label")]);
         out.push(cut);
         if o.flush {
-            // sunk into the tab: cut its room out of the bin, keeping the text
-            out.push(cmd("solid.combine", json!({"target": b, "tools": [n("Label")], "operation": "cut", "keep_tools": true})));
+            // sunk into the tab: cut its room out of the bin, keeping the text (engraved: not)
+            out.push(cmd("solid.combine", json!({"target": b, "tools": [n("Label")], "operation": "cut", "keep_tools": !o.engraved})));
         }
-        // a colour of its own, which a 3MF export carries to the slicer
-        out.push(cmd("appearance.assign", json!({"bodies": [n("Label")], "color": LABEL_COLOUR})));
+        if !o.engraved {
+            // a colour of its own, which a 3MF export carries to the slicer
+            out.push(cmd("appearance.assign", json!({"bodies": [n("Label")], "color": LABEL_COLOUR})));
+        }
     }
     if o.lid != Lid::None {
         lid_commands(&mut out, o);
@@ -1324,7 +1328,7 @@ mod tests {
 
     fn bin(nx: u32, ny: u32, units: u32) -> BinOptions {
         BinOptions { nx, ny, pitch: [PITCH; 2], units, sized_units: units, magnets: true, magnet: MAGNET, screws: false, div_x: 1, div_y: 0, lip: true, solid: false, eco: false, fill: 0.0, scoop: 0.0, scoop_auto: false, label: false, label_w: LABEL_W, sticker: false,
-            label_text: vec![], text_size: 0.0, text_height: 0.4, flush: false, outline: false, icon: None, font: String::new(), filler: [0.0; 4], wall: 0.0,
+            label_text: vec![], text_size: 0.0, text_height: 0.4, flush: false, engraved: false, outline: false, icon: None, font: String::new(), filler: [0.0; 4], wall: 0.0,
                      origin: [0.0, 0.0], name: "Bin".into(), lid: Lid::None, lid_fit: LID_FIT, leave_out: vec![], comps: vec![], clearance: CLEARANCE, half: [false; 2] }
     }
 
