@@ -36,6 +36,23 @@ fn get_u(p: &Map<String, Value>, key: &str, default: u64, min: u64, max: u64) ->
     }
 }
 
+/// A bin's width or depth: whole cells from 1 to `max`, or on the 42 mm grid a whole number and
+/// a half (1.5, 2.5, ...), for a row of half feet. Returns the whole cells and whether a half
+/// is added.
+fn get_cells(p: &Map<String, Value>, key: &str, max: u64, pitch: f64) -> Result<(u32, bool), String> {
+    let Some(v) = p.get(key).filter(|v| !v.is_null()) else { return Ok((1, false)) };
+    let n = v.as_f64().unwrap_or(-1.0);
+    let whole = n.floor();
+    let half = (n - whole - 0.5).abs() < 1e-9;
+    if !(half || (n - whole).abs() < 1e-9) || whole < 1.0 || n > max as f64 {
+        return Err(format!("{key} must be a whole number of cells from 1 to {max}, or on the 42 mm grid a whole number and a half (1.5, 2.5, ...)"));
+    }
+    if half && pitch != PITCH {
+        return Err(format!("{key}: half cells (1.5, 2.5, ...) need the 42 mm grid; on the half or a custom grid give whole cells"));
+    }
+    Ok((whole as u32, half))
+}
+
 /// The first of `keys` that is present: the dialog's name, then older/script names.
 fn pick<'a>(p: &'a Map<String, Value>, keys: &[&'a str]) -> (&'a str, Option<&'a Value>) {
     for k in keys {
@@ -141,8 +158,8 @@ pub fn parse_bin(params: &Value) -> Result<BinOptions, String> {
     let p = params.as_object().unwrap_or(&empty);
     let pitch = get_pitch(p)?;
     // smaller cells may be more of them for the same overall size
-    let nx = get_u(p, "width", 1, 1, max_cells(pitch[0]))?;
-    let ny = get_u(p, "depth", 1, 1, max_cells(pitch[1]))?;
+    let (nx, half_x) = get_cells(p, "width", max_cells(pitch[0]), pitch[0])?;
+    let (ny, half_y) = get_cells(p, "depth", max_cells(pitch[1]), pitch[1])?;
     let units = get_u(p, "height", 3, 2, MAX_UNITS)?;
     let half = grid_label(pitch);
     let lip = get_b(p, &["stacking_lip"], true)?;
@@ -179,7 +196,8 @@ pub fn parse_bin(params: &Value) -> Result<BinOptions, String> {
     while label_text.last().is_some_and(|t| t.is_empty()) {
         label_text.pop();
     }
-    let auto_name = format!("Gridfinity{half} bin {nx}x{ny}x{units}");
+    let cells = |n: u32, h: bool| if h { format!("{n}.5") } else { n.to_string() };
+    let auto_name = format!("Gridfinity{half} bin {}x{}x{units}", cells(nx, half_x), cells(ny, half_y));
     let (scoop, scoop_auto) = get_scoop(p)?;
     let (label, sticker, chosen) = get_label_tab(p)?;
     let style = match p.get("inside_label_text_style") {
@@ -249,7 +267,14 @@ pub fn parse_bin(params: &Value) -> Result<BinOptions, String> {
         leave_out: get_leave_out(p, nx, ny, "bin")?,
         comps: vec![],
         clearance: get_mm(p, "clearance", geometry::CLEARANCE, 0.05, 0.5)?,
+        half: [half_x, half_y],
     };
+    if (half_x || half_y) && !o.leave_out.is_empty() {
+        return Err("A bin a half cell wider or deeper can't leave cells out: use whole cells, or leave out none".into());
+    }
+    if (half_x || half_y) && o.lid == Lid::Stackable {
+        return Err("A stackable lid needs whole cells: make the bin 1, 2, 3 ... cells, or choose a flat lid".into());
+    }
     // compartments of their own sizes: their grid takes the place of the dividers
     if let Some(layout) = get_layout(p)? {
         if o.div_x + o.div_y > 0 {
@@ -1059,8 +1084,8 @@ pub fn apply_edits(params: &Value, edits: &Value) -> Value {
     }
     // the form calls width and depth cells_x and cells_y, so they sort together at the top
     for (key, keys) in [("width", ["cells_x", "width"]), ("depth", ["cells_y", "depth"]), ("height", ["height", "height"])] {
-        if let Some(v) = keys.iter().find_map(|k| edits.get(*k).and_then(|v| v.as_u64()).filter(|&v| v > 0)) {
-            p[key] = json!(v);
+        if let Some(v) = keys.iter().find_map(|k| edits.get(*k).and_then(|v| v.as_f64()).filter(|&v| v > 0.0)) {
+            p[key] = if v.fract() == 0.0 { json!(v as u64) } else { json!(v) };
         }
     }
     for key in ["dividers_x", "dividers_y"] {
@@ -1191,8 +1216,9 @@ pub fn edit_fields(params: &Value) -> Result<Value, String> {
     let o = parse_bin(params)?;
     let drawn = params.get("compartments").and_then(|v| v.as_str()).is_some_and(|s| get_layout(&json!({"compartments": s}).as_object().cloned().unwrap_or_default()).ok().flatten().is_some());
     let yes_no = |b: bool| if b { "Yes" } else { "No" };
+    let size = |n: u32, h: bool| if h { json!(n as f64 + 0.5) } else { json!(n) };
     Ok(json!({
-        "cells_x": o.nx, "cells_y": o.ny, "height": o.units,
+        "cells_x": size(o.nx, o.half[0]), "cells_y": size(o.ny, o.half[1]), "height": o.units,
         "leave_out": if o.leave_out.is_empty() { "-".to_string() } else { cells_text(&o.leave_out) },
         "dividers_x": if drawn { 0 } else { o.div_x }, "dividers_y": if drawn { 0 } else { o.div_y },
         "compartments": if drawn { layout_text(&o) } else { "-".to_string() },
@@ -2587,6 +2613,34 @@ mod tests {
         assert_eq!(edit_fields(&json!({})).unwrap()["leave_out"], "-");
         assert_eq!(apply_edits(&json!({"leave_out": "2-2"}), &json!({"leave_out": ""}))["leave_out"], "2-2");
         assert_eq!(apply_edits(&json!({"leave_out": "2-2"}), &json!({"leave_out": "-"}))["leave_out"], "");
+    }
+
+    #[test]
+    fn half_sizes_add_a_row_of_half_feet() {
+        // 1.5 x 1: one full foot and a half one beside it, 62.5 mm wide
+        let o = parse_bin(&json!({"width": 1.5, "holes_magnet": true})).unwrap();
+        assert_eq!((o.nx, o.half), (1, [true, false]));
+        assert!(o.name.starts_with("Gridfinity bin 1.5x1x3 (62.5 x 41.5"), "{}", o.name);
+        let blocks = o.foot_blocks();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!((blocks[1].corner, blocks[1].pitch), ([42.0, 0.0], [HALF_PITCH, PITCH]));
+        // both ways: a half row at the right, one at the back and a half-by-half foot in the corner
+        assert_eq!(parse_bin(&json!({"width": 2.5, "depth": 1.5})).unwrap().foot_blocks().len(), 4);
+        let c = bin_commands(&parse_bin(&json!({"width": 2.5, "depth": 1.5, "inside": "Eco (thin walls, hollow feet)"})).unwrap());
+        for body in ["Bin Foot", "Bin Foot 2", "Bin Foot 3", "Bin Foot 4", "Bin Pocket 4"] {
+            let name = body.replace("Bin", &parse_bin(&json!({"width": 2.5, "depth": 1.5})).unwrap().name);
+            assert!(c.iter().any(|v| v["params"]["operation"] == json!({"new": name}) || v["params"]["body_name"] == json!(name)
+                || serde_json::to_string(v).unwrap().contains(&format!("\"{name}\""))), "{name}");
+        }
+        // only on the 42 mm grid, not with cells left out or a stackable lid
+        assert!(parse_bin(&json!({"grid": "21 mm (half)", "width": 1.5})).unwrap_err().contains("42 mm grid"));
+        assert!(parse_bin(&json!({"width": 2.5, "depth": 2, "leave_out": "1-1"})).is_err());
+        assert!(parse_bin(&json!({"width": 1.5, "lid": "Stackable"})).unwrap_err().contains("whole cells"));
+        assert!(parse_bin(&json!({"width": 1.25})).is_err() && parse_bin(&json!({"width": 12.5})).is_err());
+        // Edit bin shows and keeps the half
+        let f = edit_fields(&json!({"width": 1.5, "depth": 2})).unwrap();
+        assert_eq!((f["cells_x"].clone(), f["cells_y"].clone()), (json!(1.5), json!(2)));
+        assert_eq!(apply_edits(&json!({"width": 2}), &json!({"cells_x": 2.5}))["width"], json!(2.5));
     }
 
     #[test]

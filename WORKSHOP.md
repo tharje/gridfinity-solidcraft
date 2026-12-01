@@ -6,7 +6,8 @@ the History bar, one undo step, and it keeps working without the plugin.
 
 ## Bins
 
-- Any size from 1 × 1 cells, height in 7 mm units, with the Gridfinity feet and stacking lip.
+- Any size from 1 × 1 cells, also 1.5, 2.5 … with a row of half feet for a base plate's half
+  cells; height in 7 mm units, with the Gridfinity feet and stacking lip.
 - **Shaped bins**: leave cells out for an L, T, U or tetris shape. The walls, lip, inside and lid
   follow the shape.
 - Hollow, **eco** (0.8 mm walls and hollow feet, much less filament) or **solid** (to cut your own

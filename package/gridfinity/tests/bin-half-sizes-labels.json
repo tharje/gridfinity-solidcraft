@@ -1,0 +1,23 @@
+{
+  "entry": "bin",
+  "params": {
+    "width": 1.5,
+    "depth": 2,
+    "height": 3,
+    "holes_magnet": true,
+    "holes_screw": true,
+    "dividers_x": 1,
+    "inside_scoop": "Auto",
+    "inside_label_tab": "Printed text",
+    "inside_label_text": "A;B"
+  },
+  "expect": {
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 40549.702
+      }
+    },
+    "tolerance": 0.0001
+  }
+}

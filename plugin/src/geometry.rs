@@ -126,6 +126,9 @@ pub struct BinOptions {
     /// The room the bin leaves on each side, to its neighbours and the pockets it stands in (mm,
     /// CLEARANCE by default): the walls, the feet and a lid follow it.
     pub clearance: f64,
+    /// Half a cell more along X and Y (a 1.5 or 2.5 wide bin on the 42 mm grid): a row of half
+    /// feet (21 mm) at the right or the back, beside the full ones, for a base plate's half cells.
+    pub half: [bool; 2],
 }
 
 /// A compartment: grid columns `c0..c1` and rows `r0..r1` (from the front), and how deep it is
@@ -364,6 +367,25 @@ impl BinOptions {
         inside_top(self.sized_units, self.lip, self.wall())
     }
 
+    /// The blocks of feet: the full cells, then with a half size the row of half feet at the
+    /// right, the one at the back and the half-by-half one in their corner.
+    pub(crate) fn foot_blocks(&self) -> Vec<Block> {
+        let g = self.grid_corner();
+        let [px, py] = self.pitch;
+        let (rx, ry) = (g[0] + px * self.nx as f64, g[1] + py * self.ny as f64);
+        let mut v = vec![Block { corner: g, nx: self.nx, ny: self.ny, pitch: self.pitch }];
+        if self.half[0] {
+            v.push(Block { corner: [rx, g[1]], nx: 1, ny: self.ny, pitch: [HALF_PITCH, py] });
+        }
+        if self.half[1] {
+            v.push(Block { corner: [g[0], ry], nx: self.nx, ny: 1, pitch: [px, HALF_PITCH] });
+        }
+        if self.half[0] && self.half[1] {
+            v.push(Block { corner: [rx, ry], nx: 1, ny: 1, pitch: [HALF_PITCH; 2] });
+        }
+        v
+    }
+
     /// Corner of the grid the feet stand on: past the filler on the left and front.
     pub(crate) fn grid_corner(&self) -> [f64; 2] {
         [self.origin[0] + self.filler[0], self.origin[1] + self.filler[2]]
@@ -372,7 +394,8 @@ impl BinOptions {
     /// The bin's outline, filler included: centre x, y and size w, d.
     pub(crate) fn outline(&self) -> (f64, f64, f64, f64) {
         let [fl, fr, ff, fb] = self.filler;
-        let (gw, gd) = (self.pitch[0] * self.nx as f64 + fl + fr, self.pitch[1] * self.ny as f64 + ff + fb);
+        let [hx, hy] = self.half.map(|h| if h { HALF_PITCH } else { 0.0 });
+        let (gw, gd) = (self.pitch[0] * self.nx as f64 + hx + fl + fr, self.pitch[1] * self.ny as f64 + hy + ff + fb);
         (self.origin[0] + gw / 2.0, self.origin[1] + gd / 2.0, gw - 2.0 * self.clearance, gd - 2.0 * self.clearance)
     }
 }
@@ -643,6 +666,26 @@ pub(crate) fn block_holes(b: Block, grid_origin: [f64; 2], dia: f64) -> Vec<Valu
     v
 }
 
+/// Repeats body `body`, made under the first cell of `blk`, under its other cells; returns the
+/// bodies, for commands that take them all (`@created`: the copies the pattern made).
+fn repeat(out: &mut Vec<Value>, body: &str, blk: Block) -> Value {
+    if blk.nx * blk.ny <= 1 {
+        return json!([body]);
+    }
+    let [px, py] = blk.pitch;
+    let mut p = json!({"bodies": [body], "dir1": [1, 0, 0], "count1": blk.nx, "spacing1": r4(px)});
+    if blk.ny > 1 {
+        p["dir2"] = json!([0, 1, 0]);
+        p["count2"] = json!(blk.ny);
+        p["spacing2"] = json!(r4(py));
+    }
+    if blk.nx == 1 {
+        p = json!({"bodies": [body], "dir1": [0, 1, 0], "count1": blk.ny, "spacing1": r4(py)});
+    }
+    out.push(cmd("solid.pattern.rectangular", p));
+    json!([body, "@created"])
+}
+
 /// Commands for one bin. Sketch names are prefixed with the body name so
 /// several bins can live in one design.
 ///
@@ -657,16 +700,14 @@ pub fn bin_commands(o: &BinOptions) -> Vec<Value> {
     let pitch = o.pitch;
     let [px, py] = pitch;
     let r_bottom = top - (a + c);
-    // foot sizes along X and Y: top (full cell less the gap) and middle (above the bottom chamfer)
-    let (sx_top, sy_top) = (px - 2.0 * o.clearance, py - 2.0 * o.clearance);
-    let (sx_mid, sy_mid, r_mid) = (sx_top - 2.0 * c, sy_top - 2.0 * c, r_bottom + a);
+    // the feet's radius above the bottom chamfer (their sizes come with each block of feet)
+    let r_mid = r_bottom + a;
     let foot_h = a + m + c;
     // the block reaches over any filler; the feet stay on the grid
     let (cx, cy, w, d) = o.outline();
     let grid = o.grid_corner();
     let height = UNIT_H * o.units as f64;
     let block_top = height + if o.lip { LIP.0 + LIP.1 + LIP.2 - LIP_FLAT } else { 0.0 };
-    let blk = Block { corner: grid, nx: o.nx, ny: o.ny, pitch };
     let (wall, floor) = (o.wall(), o.floor());
 
     sketch(&mut out, foot_h, &n("Body"), o.shape(0.0, 0.0));
@@ -912,62 +953,57 @@ pub fn bin_commands(o: &BinOptions) -> Vec<Value> {
 
     // Screw holes reach above the feet into the block: that part is cut now, while it is simple.
     if o.screws && SCREW_DEPTH > foot_h {
-        sketch(&mut out, foot_h, &n("Screws above"), block_holes(blk, grid, SCREW_D));
+        sketch(&mut out, foot_h, &n("Screws above"), o.foot_blocks().into_iter().flat_map(|k| block_holes(k, grid, SCREW_D)).collect());
         out.push(extrude(&n("Screws above"), SCREW_DEPTH - foot_h, Op::Cut(b), None, "positive"));
     }
 
-    // One foot under the first cell, with its holes, as a body of its own.
-    let foot = n("Foot");
-    let one = Block { nx: 1, ny: 1, ..blk };
-    sketch(&mut out, foot_h, &n("Feet3"), block_rrects(one, sx_top, sy_top, top));
-    out.push(extrude(&n("Feet3"), c, Op::New(&foot), Some(-45.0), "negative"));
-    sketch(&mut out, a + m, &n("Feet2"), block_rrects(one, sx_mid, sy_mid, r_mid));
-    out.push(extrude(&n("Feet2"), m, Op::Join(&foot), None, "negative"));
-    sketch(&mut out, a, &n("Feet1"), block_rrects(one, sx_mid, sy_mid, r_mid));
-    out.push(extrude(&n("Feet1"), a, Op::Join(&foot), Some(-45.0), "negative"));
-    // Holes that are the same under every cell go into the foot; the half grid's alternate
-    // between cells, so they are cut after the feet are joined.
-    let same_holes = pitch[0] != HALF_PITCH && pitch[1] != HALF_PITCH;
-    let holes = |out: &mut Vec<Value>, target: &str, blk: Block| {
-        if o.magnets {
-            sketch(out, 0.0, &n("Magnets"), block_holes(blk, grid, o.magnet[0]));
-            out.push(extrude(&n("Magnets"), o.magnet[1], Op::Cut(target), None, "positive"));
+    // A foot under the first cell of each block of feet, with its holes, as a body of its own;
+    // repeated under the block's other cells and joined to the bin.
+    let blocks = o.foot_blocks();
+    let named = |s: &str, k: usize| if k == 0 { n(s) } else { n(&format!("{s} {}", k + 1)) };
+    for (k, blk) in blocks.iter().copied().enumerate() {
+        let [px, py] = blk.pitch;
+        let (sx_top, sy_top) = (px - 2.0 * o.clearance, py - 2.0 * o.clearance);
+        let (sx_mid, sy_mid) = (sx_top - 2.0 * c, sy_top - 2.0 * c);
+        let foot = named("Foot", k);
+        let one = Block { nx: 1, ny: 1, ..blk };
+        sketch(&mut out, foot_h, &named("Feet3", k), block_rrects(one, sx_top, sy_top, top));
+        out.push(extrude(&named("Feet3", k), c, Op::New(&foot), Some(-45.0), "negative"));
+        sketch(&mut out, a + m, &named("Feet2", k), block_rrects(one, sx_mid, sy_mid, r_mid));
+        out.push(extrude(&named("Feet2", k), m, Op::Join(&foot), None, "negative"));
+        sketch(&mut out, a, &named("Feet1", k), block_rrects(one, sx_mid, sy_mid, r_mid));
+        out.push(extrude(&named("Feet1", k), a, Op::Join(&foot), Some(-45.0), "negative"));
+        // Holes that are the same under every cell go into the foot; the half grid's alternate
+        // between cells, so they are cut after the feet are joined.
+        let same_holes = px != HALF_PITCH && py != HALF_PITCH;
+        let holes = |out: &mut Vec<Value>, target: &str, blk: Block| {
+            if o.magnets {
+                sketch(out, 0.0, &named("Magnets", k), block_holes(blk, grid, o.magnet[0]));
+                out.push(extrude(&named("Magnets", k), o.magnet[1], Op::Cut(target), None, "positive"));
+            }
+            if o.screws {
+                sketch(out, 0.0, &named("Screws", k), block_holes(blk, grid, SCREW_D));
+                out.push(extrude(&named("Screws", k), SCREW_DEPTH.min(foot_h), Op::Cut(target), None, "positive"));
+            }
+        };
+        if same_holes {
+            holes(&mut out, &foot, one);
         }
-        if o.screws {
-            sketch(out, 0.0, &n("Screws"), block_holes(blk, grid, SCREW_D));
-            out.push(extrude(&n("Screws"), SCREW_DEPTH.min(foot_h), Op::Cut(target), None, "positive"));
-        }
-    };
-    if same_holes {
-        holes(&mut out, &foot, one);
-    }
-    // a foot under every cell, then all of them joined to the bin at once (see plate.rs on why
-    // big bodies are changed as seldom as possible)
-    let many = o.nx * o.ny > 1;
-    if many {
-        let mut p = json!({"bodies": [foot], "dir1": [1, 0, 0], "count1": o.nx, "spacing1": r4(px)});
-        if o.ny > 1 {
-            p["dir2"] = json!([0, 1, 0]);
-            p["count2"] = json!(o.ny);
-            p["spacing2"] = json!(r4(py));
-        }
-        if o.nx == 1 {
-            p = json!({"bodies": [foot], "dir1": [0, 1, 0], "count1": o.ny, "spacing1": r4(py)});
-        }
-        out.push(cmd("solid.pattern.rectangular", p));
-    }
-    let feet = if many { json!([foot, "@created"]) } else { json!([foot]) };
-    if !same_holes {
-        // the half grid's holes alternate between cells: cut into all the feet before joining
-        let start = out.len();
-        holes(&mut out, &foot, blk);
-        for c in &mut out[start..] {
-            if c["command"] == "solid.extrude" {
-                c["params"]["targets"] = feet.clone();
+        // a foot under every cell, then all of them joined to the bin at once (see plate.rs on
+        // why big bodies are changed as seldom as possible)
+        let feet = repeat(&mut out, &foot, blk);
+        if !same_holes {
+            // the half grid's holes alternate between cells: cut into all the feet before joining
+            let start = out.len();
+            holes(&mut out, &foot, blk);
+            for c in &mut out[start..] {
+                if c["command"] == "solid.extrude" {
+                    c["params"]["targets"] = feet.clone();
+                }
             }
         }
+        out.push(cmd("solid.combine", json!({"target": b, "tools": feet, "operation": "join"})));
     }
-    out.push(cmd("solid.combine", json!({"target": b, "tools": feet, "operation": "join"})));
     // a shaped bin: no feet under the cells left out
     if !o.leave_out.is_empty() {
         let rects = o.leave_out.iter().map(|&[c, r]| {
@@ -980,69 +1016,61 @@ pub fn bin_commands(o: &BinOptions) -> Vec<Value> {
 
     if o.eco {
         // Hollow feet: the room inside each foot, ECO_WALL in from its outside and up through the
-        // floor, made for one cell, repeated, and cut out of the bin at once. Its walls go up
-        // straight, then lean out at 45° with the foot's top chamfer; with magnet holes its
-        // bottom is raised over them.
-        let pocket = n("Pocket");
+        // floor, made for one cell of each block of feet, repeated, and cut out of the bin at once.
+        // Its walls go up straight, then lean out at 45° with the foot's top chamfer; with magnet
+        // holes its bottom is raised over them.
         let s = ECO_WALL;
         let z0 = s + if o.magnets { o.magnet[1] } else { 0.0 };
         // where the inside starts to lean out: the same wall thickness across the chamfer
         let z1 = a + m + s * (std::f64::consts::PI / 8.0).tan();
-        let size = |z: f64| {
-            let g = (z - z1).max(0.0);
-            (sx_mid - 2.0 * s + 2.0 * g, sy_mid - 2.0 * s + 2.0 * g, (r_mid - s).max(0.2) + g)
-        };
-        let profile = |out: &mut Vec<Value>, z: f64, name: &str| {
-            let (pw, pd, pr) = size(z);
-            sketch(out, z, &n(name), block_rrects(one, pw, pd, pr));
-        };
-        let mut op = Op::New(&pocket);
-        if z0 < z1 {
-            profile(&mut out, z0, "Pocket1");
-            out.push(extrude(&n("Pocket1"), z1 - z0, op, None, "positive"));
-            op = Op::Join(&pocket);
-        }
-        let zs = z0.max(z1);
-        profile(&mut out, zs, "Pocket2");
-        out.push(extrude(&n("Pocket2"), foot_h - zs, op, Some(45.0), "positive"));
-        profile(&mut out, foot_h, "Pocket3");
-        out.push(extrude(&n("Pocket3"), floor - foot_h + 0.01, Op::Join(&pocket), None, "positive"));
-        let pockets = if many {
-            let mut p = json!({"bodies": [pocket], "dir1": [1, 0, 0], "count1": o.nx, "spacing1": r4(px)});
-            if o.ny > 1 {
-                p["dir2"] = json!([0, 1, 0]);
-                p["count2"] = json!(o.ny);
-                p["spacing2"] = json!(r4(py));
+        let named = |s: &str, k: usize| if k == 0 { n(s) } else { n(&format!("{s} {}", k + 1)) };
+        for (k, blk) in o.foot_blocks().into_iter().enumerate() {
+            let [px, py] = blk.pitch;
+            let (sx_mid, sy_mid) = (px - 2.0 * o.clearance - 2.0 * c, py - 2.0 * o.clearance - 2.0 * c);
+            let one = Block { nx: 1, ny: 1, ..blk };
+            let pocket = named("Pocket", k);
+            let size = |z: f64| {
+                let g = (z - z1).max(0.0);
+                (sx_mid - 2.0 * s + 2.0 * g, sy_mid - 2.0 * s + 2.0 * g, (r_mid - s).max(0.2) + g)
+            };
+            let profile = |out: &mut Vec<Value>, z: f64, name: &str| {
+                let (pw, pd, pr) = size(z);
+                sketch(out, z, &named(name, k), block_rrects(one, pw, pd, pr));
+            };
+            let mut op = Op::New(&pocket);
+            if z0 < z1 {
+                profile(&mut out, z0, "Pocket1");
+                out.push(extrude(&named("Pocket1", k), z1 - z0, op, None, "positive"));
+                op = Op::Join(&pocket);
             }
-            if o.nx == 1 {
-                p = json!({"bodies": [pocket], "dir1": [0, 1, 0], "count1": o.ny, "spacing1": r4(py)});
+            let zs = z0.max(z1);
+            profile(&mut out, zs, "Pocket2");
+            out.push(extrude(&named("Pocket2", k), foot_h - zs, op, Some(45.0), "positive"));
+            profile(&mut out, foot_h, "Pocket3");
+            out.push(extrude(&named("Pocket3", k), floor - foot_h + 0.01, Op::Join(&pocket), None, "positive"));
+            let pockets = repeat(&mut out, &pocket, blk);
+            // under scoops and dividers the feet stay solid
+            if !keep.is_empty() {
+                let rects = keep.iter().map(|&[x0, y0, x1, y1]| cmd("sketch.rectangle.two_point",
+                    json!({"p0": [r4(x0), r4(y0)], "p1": [r4(x1), r4(y1)]}))).collect();
+                sketch(&mut out, -1.0, &named("Solid feet", k), rects);
+                let mut cut = extrude(&named("Solid feet", k), floor + 2.0, Op::Cut(&pocket), None, "positive");
+                cut["params"]["targets"] = pockets.clone();
+                out.push(cut);
             }
-            out.push(cmd("solid.pattern.rectangular", p));
-            json!([pocket, "@created"])
-        } else {
-            json!([pocket])
-        };
-        // under scoops and dividers the feet stay solid
-        if !keep.is_empty() {
-            let rects = keep.iter().map(|&[x0, y0, x1, y1]| cmd("sketch.rectangle.two_point",
-                json!({"p0": [r4(x0), r4(y0)], "p1": [r4(x1), r4(y1)]}))).collect();
-            sketch(&mut out, -1.0, &n("Solid feet"), rects);
-            let mut cut = extrude(&n("Solid feet"), floor + 2.0, Op::Cut(&pocket), None, "positive");
-            cut["params"]["targets"] = pockets.clone();
-            out.push(cut);
+            // a wall thicker than the feet's shell stands on solid feet: the pockets stop at its inside
+            if wall > ECO_WALL {
+                let edge = named("Solid edge", k);
+                let mut items = o.shape(wall, 0.0);
+                items.push(cmd("sketch.rectangle.two_point", json!({"p0": [r4(cx - w / 2.0 - 5.0), r4(cy - d / 2.0 - 5.0)], "p1": [r4(cx + w / 2.0 + 5.0), r4(cy + d / 2.0 + 5.0)]})));
+                sketch(&mut out, -1.0, &edge, items);
+                let mut cut = extrude(&edge, floor + 2.0, Op::Cut(&pocket), None, "positive");
+                cut["params"]["targets"] = pockets.clone();
+                cut["params"]["profiles"] = json!([{"point": [r4(cx - w / 2.0 - 2.5), r4(cy)]}]);
+                out.push(cut);
+            }
+            out.push(cmd("solid.combine", json!({"target": b, "tools": pockets, "operation": "cut"})));
         }
-        // a wall thicker than the feet's shell stands on solid feet: the pockets stop at its inside
-        if wall > ECO_WALL {
-            let edge = n("Solid edge");
-            let mut items = o.shape(wall, 0.0);
-            items.push(cmd("sketch.rectangle.two_point", json!({"p0": [r4(cx - w / 2.0 - 5.0), r4(cy - d / 2.0 - 5.0)], "p1": [r4(cx + w / 2.0 + 5.0), r4(cy + d / 2.0 + 5.0)]})));
-            sketch(&mut out, -1.0, &edge, items);
-            let mut cut = extrude(&edge, floor + 2.0, Op::Cut(&pocket), None, "positive");
-            cut["params"]["targets"] = pockets.clone();
-            cut["params"]["profiles"] = json!([{"point": [r4(cx - w / 2.0 - 2.5), r4(cy)]}]);
-            out.push(cut);
-        }
-        out.push(cmd("solid.combine", json!({"target": b, "tools": pockets, "operation": "cut"})));
     }
 
     // Label text on the tabs, standing up from them or sunk in flush, as a body of its own, so
@@ -1297,7 +1325,7 @@ mod tests {
     fn bin(nx: u32, ny: u32, units: u32) -> BinOptions {
         BinOptions { nx, ny, pitch: [PITCH; 2], units, sized_units: units, magnets: true, magnet: MAGNET, screws: false, div_x: 1, div_y: 0, lip: true, solid: false, eco: false, fill: 0.0, scoop: 0.0, scoop_auto: false, label: false, label_w: LABEL_W, sticker: false,
             label_text: vec![], text_size: 0.0, text_height: 0.4, flush: false, outline: false, icon: None, font: String::new(), filler: [0.0; 4], wall: 0.0,
-                     origin: [0.0, 0.0], name: "Bin".into(), lid: Lid::None, lid_fit: LID_FIT, leave_out: vec![], comps: vec![], clearance: CLEARANCE }
+                     origin: [0.0, 0.0], name: "Bin".into(), lid: Lid::None, lid_fit: LID_FIT, leave_out: vec![], comps: vec![], clearance: CLEARANCE, half: [false; 2] }
     }
 
     fn circles(c: &[Value]) -> Vec<(f64, f64)> {

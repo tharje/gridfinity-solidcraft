@@ -1,0 +1,19 @@
+{
+  "entry": "bin",
+  "params": {
+    "width": 2.5,
+    "depth": 1.5,
+    "height": 3,
+    "inside": "Eco (thin walls, hollow feet)",
+    "holes_magnet": true
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 23567.438
+      }
+    },
+    "tolerance": 0.0001
+  }
+}
