@@ -1300,22 +1300,112 @@ pub fn pattern_args(p: &Value, ids: &[Value]) -> Value {
 
 /// The command list for an entry, or a message saying what is wrong with the input.
 pub fn plan(entry: &str, params: &Value) -> Result<(String, Vec<Value>), String> {
+    let empty = Map::new();
+    let joints = get_b(params.as_object().unwrap_or(&empty), &["joint_origins"], false)?;
     match entry {
         "bin" => {
             let o = parse_bin(params)?;
-            Ok((o.name.clone(), parametric_height(&o, bin_commands(&o))))
+            let mut c = parametric_height(&o, bin_commands(&o));
+            if joints {
+                c.extend(joint_commands(&o.name, 0.0, &bin_joint_points(&o)));
+            }
+            Ok((o.name.clone(), c))
         }
         "baseplate" => {
             let o = parse_baseplate(params)?;
-            Ok((o.name.clone(), baseplate_commands(&o)))
+            let mut c = baseplate_commands(&o);
+            if joints {
+                let p = geometry::baseplate_piece(&o);
+                c.extend(joint_commands(&o.name, pocket_floor(p.h), &plate_joint_points(&[p])));
+            }
+            Ok((o.name.clone(), c))
         }
         "drawer" => {
             let o = parse_drawer(params)?;
-            let (_, c) = drawer_commands(&o)?;
+            let (pl, mut c) = drawer_commands(&o)?;
+            if joints {
+                let pieces: Vec<plate::Piece> = drawer::pieces(&o, &pl).into_iter().enumerate()
+                    .filter(|(i, _)| o.piece == 0 || o.piece as usize == i + 1).map(|(_, p)| p).collect();
+                if let Some(h) = pieces.first().map(|p| p.h) {
+                    c.extend(joint_commands(&o.name, pocket_floor(h), &plate_joint_points(&pieces)));
+                }
+            }
             Ok((o.name.clone(), c))
         }
         other => Err(format!("unknown entry `{other}` (use `bin`, `baseplate`, `drawer` or `edit`)")),
     }
+}
+
+/// Where a bin's feet stand in a plate `h` high: the bottom of its pockets.
+fn pocket_floor(h: f64) -> f64 {
+    let (a, m, c) = geometry::PLATE_PROFILE;
+    h - (a + m + c - geometry::PLATE_RIM)
+}
+
+/// A bin's joint origins: the middle of each foot, at the bottom (a half foot's too). Named by
+/// column and row from the front left, as cells are: `foot 1-1`.
+pub fn bin_joint_points(o: &BinOptions) -> Vec<(String, [f64; 2])> {
+    let mut v = Vec::new();
+    let blocks = o.foot_blocks();
+    for (k, b) in blocks.iter().enumerate() {
+        // the half row at the right and the back follow the full cells' numbering
+        let (c0, r0) = match k { 0 => (0, 0), 1 if o.half[0] => (o.nx, 0), 3 => (o.nx, o.ny), _ => (0, o.ny) };
+        for r in 0..b.ny {
+            for c in 0..b.nx {
+                let (col, row) = (c0 + c + 1, r0 + r + 1);
+                if o.leave_out.contains(&[col, row]) {
+                    continue;
+                }
+                let at = [b.corner[0] + b.pitch[0] * (c as f64 + 0.5), b.corner[1] + b.pitch[1] * (r as f64 + 0.5)];
+                v.push((format!("foot {col}-{row}"), at));
+            }
+        }
+    }
+    v
+}
+
+/// A plate's joint origins: the middle of each pocket of each piece, but those cut away.
+pub fn plate_joint_points(pieces: &[plate::Piece]) -> Vec<(String, [f64; 2])> {
+    let mut v = Vec::new();
+    for (k, p) in pieces.iter().enumerate() {
+        let b = p.cells;
+        for r in 0..b.ny {
+            for c in 0..b.nx {
+                let at = [b.corner[0] + b.pitch[0] * (c as f64 + 0.5), b.corner[1] + b.pitch[1] * (r as f64 + 0.5)];
+                if p.cuts.iter().any(|&[x0, y0, x1, y1]| at[0] > x0 && at[0] < x1 && at[1] > y0 && at[1] < y1) {
+                    continue;
+                }
+                let piece = if pieces.len() > 1 { format!("piece {} ", k + 1) } else { String::new() };
+                v.push((format!("{piece}pocket {}-{}", c + 1, r + 1), at));
+            }
+        }
+    }
+    v
+}
+
+/// Joint origins at `points`, `z` high, named after the part: a sketch with a point at each (a
+/// construction line through them, its segments' ends being the points), then an origin on each.
+/// They follow the part when it moves.
+pub fn joint_commands(body: &str, z: f64, points: &[(String, [f64; 2])]) -> Vec<Value> {
+    if points.is_empty() {
+        return vec![];
+    }
+    let sketch = format!("{body} joint origins");
+    let pts: Vec<Value> = points.iter().map(|(_, [x, y])| json!([geometry::r4(*x), geometry::r4(*y)])).collect();
+    let mut v = vec![geometry::cmd("sketch.create", json!({"plane": "XY", "offset": geometry::r4(z), "name": sketch}))];
+    let ids: Vec<String> = if points.len() == 1 {
+        v.push(geometry::cmd("sketch.point", json!({"point": pts[0]})));
+        vec!["p1".into()]
+    } else {
+        let segs: Vec<String> = (1..points.len()).map(|i| format!("j{i}")).collect();
+        v.push(geometry::cmd("sketch.line", json!({"points": pts, "construction": true, "infer": false, "ids": segs})));
+        (0..points.len()).map(|i| if i + 1 < points.len() { format!("j{}.start", i + 1) } else { format!("j{i}.end") }).collect()
+    };
+    v.push(geometry::cmd("sketch.finish", json!({})));
+    for ((name, _), id) in points.iter().zip(ids) {
+        v.push(geometry::cmd("joint.origin", json!({"sketch": sketch, "point": id, "name": format!("{body} {name}")})));
+    }
+    v
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1501,9 +1591,12 @@ mod guest {
     /// returns what timeline.delete answered.
     fn remove_part(item: &Value) -> Result<Value, String> {
         let entry = item["entry"].as_str().unwrap_or("part");
-        let deleted = match item["folder"].as_u64() {
-            Some(folder) => host("timeline.delete", json!({"groups": [folder]})),
-            None => host("timeline.delete", json!({"features": item["features"]})),
+        // a part made as a component of its own (Gridfinity 1.8 and later) goes with it; older
+        // parts are their folder in the timeline
+        let deleted = match (item["component"].as_u64(), item["folder"].as_u64()) {
+            (Some(c), _) => host("component.delete", json!({"component": c})),
+            (None, Some(folder)) => host("timeline.delete", json!({"groups": [folder]})),
+            (None, None) => host("timeline.delete", json!({"features": item["features"]})),
         }.map_err(|e| format!("could not remove the {entry}: {e}"))?;
         // Only the parameters still in the design: one the user deleted, or one a design saved by
         // 1.7.2 or older still lists after its label was cleared (#20), would fail the run.
@@ -1635,6 +1728,24 @@ mod guest {
             p["title"] = json!(free);
             (body, cmds) = plan(entry, &p).map_err(&invalid)?;
         }
+        // with joint origins a big part can need more host calls than a run may make (a drawer
+        // is a long job, with no such limit)
+        let joints = cmds.iter().filter(|c| c["command"] == "joint.origin").count();
+        if joints > 0 && entry != "drawer" && cmds.len() + 24 > calls_left() {
+            return Err(invalid(format!("Joint origins: this part needs {} host calls with its {joints} joint origins, and a run may make \
+                256. Turn Joint origins off for a part this big.", cmds.len() + 24)));
+        }
+        // a plate built on a picked drawer floor is lifted onto it: its joint origins go up too
+        if lift.abs() > 1e-6 {
+            for c in cmds.iter_mut().filter(|c| c["command"] == "sketch.create" && c["params"]["name"].as_str().is_some_and(|n| n.ends_with(" joint origins"))) {
+                let z = c["params"]["offset"].as_f64().unwrap_or(0.0) + lift;
+                c["params"]["offset"] = json!(geometry::r4(z));
+            }
+        }
+        // The part is a component of its own, named like it, inside the one that is active: it
+        // moves as one, and joints can place it. A bin can be moved; a plate stays where it is.
+        let made = host("component.create", json!({"name": body, "activate": true, "grounded": entry != "bin"})).map_err(&invalid)?;
+        let (component, parent) = (made["component"].clone(), made["parent"].clone());
         let total = cmds.len();
         let mut run = Runner::default();
         let planned = planned_params(&cmds);
@@ -1674,6 +1785,10 @@ mod guest {
             folder = host("timeline.group", json!({"name": body, "features": run.features})).ok()
                 .and_then(|r| r.get("group").cloned());
         }
+        // back to the component that was active, so what comes next isn't made inside this part
+        if !parent.is_null() {
+            let _ = host("component.activate", json!({"component": parent}));
+        }
         // The settings go in the design, so Edit bin can make it again with a change. Best
         // effort too: without them the part is still there, it just can't be edited.
         // A patch merges into what is stored, so the part it replaces goes first: merged, the
@@ -1684,6 +1799,9 @@ mod guest {
         }
         let mut items = json!({});
         items[body.as_str()] = stored_item(entry, &params, folder.as_ref(), &run.features, run.param_names());
+        if component.is_number() {
+            items[body.as_str()]["component"] = component.clone();
+        }
         let _ = host("storage.patch", json!({"patch": {"items": items}}));
         let mut reply = json!({"body": body, "commands": total});
         if entry == "drawer" && params.get("layout_sheet").and_then(|v| v.as_bool()).unwrap_or(true) {
@@ -2674,6 +2792,27 @@ mod tests {
         assert_eq!(edit_fields(&json!({})).unwrap()["leave_out"], "-");
         assert_eq!(apply_edits(&json!({"leave_out": "2-2"}), &json!({"leave_out": ""}))["leave_out"], "2-2");
         assert_eq!(apply_edits(&json!({"leave_out": "2-2"}), &json!({"leave_out": "-"}))["leave_out"], "");
+    }
+
+    #[test]
+    fn joint_origins_sit_under_each_foot_and_in_each_pocket() {
+        // a 1.5 x 1 bin: the full foot and the half one, at the bottom
+        let o = parse_bin(&json!({"width": 1.5})).unwrap();
+        assert_eq!(bin_joint_points(&o), vec![("foot 1-1".to_string(), [21.0, 21.0]), ("foot 2-1".to_string(), [52.5, 21.0])]);
+        // a shaped bin has no origin under a cell left out
+        assert_eq!(bin_joint_points(&parse_bin(&json!({"width": 2, "depth": 2, "leave_out": "2-2"})).unwrap()).len(), 3);
+        // in the plan: one sketch with a point each, then an origin each, only when asked for
+        let (_, c) = plan("baseplate", &json!({"width": 3, "depth": 2, "joint_origins": true, "title": "P"})).unwrap();
+        let origins: Vec<&str> = c.iter().filter(|v| v["command"] == "joint.origin").map(|v| v["params"]["name"].as_str().unwrap()).collect();
+        assert_eq!(origins.len(), 6);
+        assert!(origins.contains(&"P pocket 3-2"));
+        let sk = c.iter().find(|v| v["command"] == "sketch.create" && v["params"]["name"] == "P joint origins").unwrap();
+        // a plate with no holes is 5 mm high and its pockets 4.6 mm deep
+        assert!((sk["params"]["offset"].as_f64().unwrap() - 0.4).abs() < 1e-9);
+        let (_, plain) = plan("baseplate", &json!({"width": 3, "depth": 2})).unwrap();
+        assert!(!plain.iter().any(|v| v["command"] == "joint.origin"));
+        let (_, one) = plan("bin", &json!({"joint_origins": true, "title": "B"})).unwrap();
+        assert!(one.iter().any(|v| v["command"] == "sketch.point") && one.iter().any(|v| v["params"]["name"] == "B foot 1-1"));
     }
 
     #[test]

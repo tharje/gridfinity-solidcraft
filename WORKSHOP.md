@@ -24,6 +24,8 @@ the History bar, one undo step, and it keeps working without the plugin.
   the real outside size in the name and under Height in the form, and a **clearance** of your
   choice for a looser or tighter fit.
 - **Edit bin**: click a bin and the form fills in with its settings; change what you want.
+- Every part is a component of its own, with optional **joint origins** under each foot and in
+  each pocket, to put a whole drawer together before printing.
 - New parts go on a free spot beside what is already in the design.
 
 ## Baseplates and drawers
