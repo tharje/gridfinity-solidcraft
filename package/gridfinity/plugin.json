@@ -4,6 +4,7 @@
  "version": "1.7.3",
  "description": "Gridfinity bins (hollow, eco or solid), baseplates, and drawer baseplates split to fit your printer or a picked drawer floor, on a full, half or custom grid. Edit bin changes a bin it made, showing its settings.",
  "min_host_version": "0.53.0",
+ "updates": {"github": "tharje/gridfinity-solidcraft"},
  "capabilities": ["commands@0.2", "dialog@0.1", "storage@0.1", "ui@0.1"],
  "runtime": {
   "module": "plugin.wasm",
