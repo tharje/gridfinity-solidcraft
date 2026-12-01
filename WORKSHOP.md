@@ -28,8 +28,8 @@ the History bar, one undo step, and it keeps working without the plugin.
 - Baseplates with a solid or open bottom, magnet and screw holes, fillers, half cells in the
   leftover space and cells left out for spaces that aren't rectangles.
 - **Drawer plates**: give the inside of the drawer (or click its floor) and the size of your print
-  bed. The plate is split into pieces that fit, joined with dovetail tabs (which you can turn off), and comes with a drawing
-  of the layout.
+  bed. The plate is split into pieces that fit, joined with dovetail tabs (or cut straight, with
+  the tabs turned off), and comes with a drawing of the layout.
 - Full 42 mm grid, half grid (21 mm) or a custom cell size.
 
 ## In SolidCraft
