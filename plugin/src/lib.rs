@@ -1403,18 +1403,17 @@ mod guest {
         }
     }
 
-    /// Makes stored part `name` again with `params`: its folder (sketches and features) and
-    /// parameters go first, so the new one gets its name.
-    fn rebuild(name: &str, item: &Value, params: Value) -> Result<String, PluginError> {
-        let entry = item["entry"].as_str().unwrap_or("bin");
-        let invalid = invalid_in(entry);
+    /// Removes a stored part's folder (sketches and features) and parameters from the design;
+    /// returns what timeline.delete answered.
+    fn remove_part(item: &Value) -> Result<Value, String> {
+        let entry = item["entry"].as_str().unwrap_or("part");
         let deleted = match item["folder"].as_u64() {
             Some(folder) => host("timeline.delete", json!({"groups": [folder]})),
             None => host("timeline.delete", json!({"features": item["features"]})),
-        }.map_err(|e| invalid(format!("could not remove the old {entry}: {e}")))?;
+        }.map_err(|e| format!("could not remove the {entry}: {e}"))?;
         // Only the parameters still in the design: one the user deleted, or one a design saved by
         // 1.7.2 or older still lists after its label was cleared (#20), would fail the run.
-        let list = host("parameters.list", json!({"filter": "user"})).map_err(&invalid)?;
+        let list = host("parameters.list", json!({"filter": "user"}))?;
         let present: Vec<&str> = list["parameters"].as_array().into_iter().flatten()
             .filter_map(|p| p["name"].as_str()).collect();
         for n in item["parameters"].as_object().into_iter().flatten().filter_map(|(_, n)| n.as_str()) {
@@ -1422,6 +1421,14 @@ mod guest {
                 let _ = host("parameters.delete", json!({"name": n}));
             }
         }
+        Ok(deleted)
+    }
+
+    /// Makes stored part `name` again with `params`: its folder (sketches and features) and
+    /// parameters go first, so the new one gets its name.
+    fn rebuild(name: &str, item: &Value, params: Value) -> Result<String, PluginError> {
+        let entry = item["entry"].as_str().unwrap_or("bin");
+        let deleted = remove_part(item).map_err(invalid_in(entry))?;
         let failing = deleted["failing"].as_array().map_or(0, |f| f.len());
         build(entry, params, Some(name), failing)
     }
@@ -1600,6 +1607,8 @@ mod guest {
                 }
                 "panel-refresh" => panel_refresh().map(|n| json!({"parts": n}).to_string()),
                 "panel-select" => panel_select(&params),
+                "panel-show" => panel_show(&params),
+                "panel-delete" => panel_delete(&params),
                 e if e.starts_with("quick-") => quick(e),
                 "layout-remove" | "layout-restore" => layout(&entry, &params),
                 "settings-change" => settings_change(&params),
@@ -1619,10 +1628,23 @@ mod guest {
         Ok(stored["document"]["items"].clone())
     }
 
+    /// The bodies in the design, or None if they can't be listed. body.print_faces lists them
+    /// and is allowed in read entries (model.body_features is not), and its reply stays small.
+    fn body_names() -> Option<Vec<String>> {
+        let list = host("body.print_faces", json!({})).ok()?;
+        Some(list["bodies"].as_array()?.iter().filter_map(|b| b["body"].as_str().map(String::from)).collect())
+    }
+
+    /// The table's rows: the stored parts still in the design.
+    fn part_rows(items: &Value) -> Vec<panel::Row> {
+        panel::rows(items, body_names().as_deref())
+    }
+
     /// Fills the parts table from the settings stored in the design and empties the settings
-    /// form; returns the row count.
+    /// form; returns the row count. (Not a design listener: SolidCraft 0.53 gives a listener
+    /// 1,000,000 fuel, and describing the panel before each call takes more than that.)
     fn panel_refresh() -> Result<usize, PluginError> {
-        let rows = panel::rows(&stored_items()?);
+        let rows = part_rows(&stored_items()?);
         ui::clear_data(PANEL)?;
         let mut data = Vec::new();
         for (i, r) in rows.iter().enumerate() {
@@ -1638,27 +1660,48 @@ mod guest {
         Ok(rows.len())
     }
 
-    /// The parts table again, the rest of the panel as it is.
-    fn panel_refresh_rows() -> Result<(), PluginError> {
-        let rows = panel::rows(&stored_items()?);
-        let mut data = Vec::new();
-        for (i, r) in rows.iter().enumerate() {
-            for (key, v) in [("id", &r.id), ("name", &r.name), ("kind", &r.kind), ("size", &r.size), ("height", &r.height), ("label", &r.label)] {
-                data.push(text(format!("/parts/{i}/{key}"), v));
-            }
-        }
-        ui::set_data(PANEL, &data)
-    }
-
     /// A row clicked: its settings in the form below the table.
     fn panel_select(event: &Value) -> Result<String, PluginError> {
         let Some(id) = event["row"].as_str() else { return Ok("{}".into()) };
         let items = stored_items()?;
-        let Some(row) = panel::rows(&items).into_iter().find(|r| r.id == id) else { return Ok("{}".into()) };
+        let Some(row) = panel::rows(&items, None).into_iter().find(|r| r.id == id) else { return Ok("{}".into()) };
         let data: Vec<Datum> = panel::details(&row, &items[id]).into_iter()
             .map(|(key, v)| text(format!("/details/{key}"), &v)).collect();
         ui::set_data(PANEL, &data)?;
         Ok(json!({"selected": id}).to_string())
+    }
+
+    /// The part of the row picked in the table, and its stored settings; None with no row picked
+    /// (the buttons then do nothing).
+    fn picked_part(event: &Value) -> Result<Option<(String, Value)>, PluginError> {
+        let Some(id) = event["row"].as_str() else { return Ok(None) };
+        let item = stored_items()?[id].clone();
+        if !item.is_object() {
+            return Err(PluginError::InvalidInput(FieldFailure { field: "row".into(), reason: "That part is no longer in the design".into() }));
+        }
+        Ok(Some((id.to_string(), item)))
+    }
+
+    /// Select in model: the picked part's bodies (a drawer's pieces, a bin's label and lid too).
+    /// An edit entry: SolidCraft counts select.set as one, though it changes nothing in the design.
+    fn panel_show(event: &Value) -> Result<String, PluginError> {
+        let Some((id, _)) = picked_part(event)? else { return Ok("{}".into()) };
+        let items = stored_items()?;
+        let bodies: Vec<Value> = body_names().unwrap_or_default().into_iter()
+            .filter(|b| find_item(&items, b).is_some_and(|(name, _)| name == id))
+            .map(|b| json!({"type": "body", "name": b})).collect();
+        host("select.set", json!({"items": bodies})).map_err(invalid_in("panel"))?;
+        Ok(json!({"selected": bodies.len()}).to_string())
+    }
+
+    /// Delete part: its folder in the timeline, its parameters and its stored settings, as one
+    /// undo step.
+    fn panel_delete(event: &Value) -> Result<String, PluginError> {
+        let Some((id, item)) = picked_part(event)? else { return Ok("{}".into()) };
+        remove_part(&item).map_err(invalid_in("panel"))?;
+        host("storage.patch", json!({"patch": {"items": {id.as_str(): null}}})).map_err(invalid_in("panel"))?;
+        let _ = panel_refresh();
+        Ok(json!({"deleted": id}).to_string())
     }
 
     /// Layout: a pick in the model, from the Remove a cell or Restore all cells field.
@@ -1667,8 +1710,8 @@ mod guest {
         let said = match layout_change(entry, event) {
             Ok(s) | Err(s) => s,
         };
+        let _ = panel_refresh();
         ui::set_data(PANEL, &[text("/layout/status".into(), &said), text("/layout/remove".into(), ""), text("/layout/restore".into(), "")])?;
-        let _ = panel_refresh_rows();
         Ok(json!({"result": said}).to_string())
     }
 

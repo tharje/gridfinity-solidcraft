@@ -35,11 +35,11 @@ the History bar, one undo step, and it keeps working without the plugin.
 ## In SolidCraft
 
 - Buttons in the ribbon and a **Gridfinity workspace** of its own.
-- The **Gridfinity panel** lists the parts in the design, makes common parts in one click and
-  leaves cells out of a plate by clicking them.
+- The **Gridfinity panel** lists the parts in the design (select or delete one from there), makes
+  common parts in one click and leaves cells out of a plate by clicking them.
 - Live preview while you fill in the form (without the holes, so it keeps up).
 - Every size the form allows is built in one run; big parts take a while and can be cancelled.
 
-Needs SolidCraft 0.52.0 or newer. Older SolidCraft versions: see the releases on GitHub.
+Needs SolidCraft 0.53.0 or newer. Older SolidCraft versions: see the releases on GitHub.
 
 Source, documentation and issues: https://github.com/tharje/gridfinity-solidcraft

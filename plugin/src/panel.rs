@@ -36,9 +36,13 @@ pub fn short_name(name: &str) -> String {
     n
 }
 
-/// The rows for the stored items (`storage.get`'s `document.items`), sorted by name.
-pub fn rows(items: &Value) -> Vec<Row> {
-    let mut out: Vec<Row> = items.as_object().into_iter().flatten().filter(|(_, v)| v.is_object()).map(|(name, item)| {
+/// The rows for the stored items (`storage.get`'s `document.items`), sorted by name; with
+/// `bodies`, only the parts that still have a body in the design (a part's own, or one of its
+/// parts': `<name> Label`, ...), matched as Edit bin matches them (`Bin (2)` is not `Bin`'s).
+pub fn rows(items: &Value, bodies: Option<&[String]>) -> Vec<Row> {
+    let owned: Option<Vec<&str>> = bodies.map(|b| b.iter().filter_map(|b| crate::find_item(items, b).map(|(n, _)| n)).collect());
+    let there = |name: &str| owned.as_ref().is_none_or(|o| o.contains(&name));
+    let mut out: Vec<Row> = items.as_object().into_iter().flatten().filter(|(n, v)| v.is_object() && there(n)).map(|(name, item)| {
         let p = &item["params"];
         let entry = item["entry"].as_str().unwrap_or("");
         let cells = || format!("{} x {}", fmt(num(p, "width").unwrap_or(1.0)), fmt(num(p, "depth").unwrap_or(1.0)));
@@ -152,7 +156,8 @@ pub fn presets() -> Vec<(&'static str, &'static str, &'static str, Value)> {
 
 /// The entries the panel runs, and their effect. `panel` also has a ribbon button.
 pub fn entries() -> Vec<(&'static str, &'static str)> {
-    let mut v = vec![("panel", "read"), ("panel-refresh", "read"), ("panel-select", "read")];
+    let mut v = vec![("panel", "read"), ("panel-refresh", "read"), ("panel-select", "read"),
+                     ("panel-show", "edit"), ("panel-delete", "edit")];
     v.extend(presets().into_iter().map(|p| (p.0, "edit")));
     v.extend([("layout-remove", "edit"), ("layout-restore", "edit"), ("settings-change", "edit")]);
     v
@@ -170,7 +175,10 @@ pub fn declarations() -> Value {
         json!({"widget": {"tabs": [{"label": "Parts", "child": 1}, {"label": "Quick", "child": 6}, {"label": "Layout", "child": LAYOUT}, {"label": "Settings", "child": LAYOUT + 3}]}}),
         // the table, and beside it the settings of the row clicked
         json!({"widget": {"split": {"vertical": false, "first": 5, "second": 4}}}),
-        json!({"widget": {"toolbar": [{"label": "Refresh", "icon": null, "entry": "panel-refresh"}]}}),
+        // Select and Delete act on the row picked in the table (SolidCraft 0.53 sends it)
+        json!({"widget": {"toolbar": [{"label": "Refresh", "icon": null, "entry": "panel-refresh"},
+                                      {"label": "Select in model", "icon": null, "entry": "panel-show"},
+                                      {"label": "Delete part", "icon": null, "entry": "panel-delete"}]}}),
         json!({"widget": {"table": {"bind": "/parts", "row_id": "id",
             "columns": [col("name", "Name"), col("kind", "Part"), col("size", "Size"), col("height", "Height"), col("label", "Label")],
             "select": "single", "on_select": "panel-select", "on_edit": null}}}),
@@ -244,11 +252,18 @@ mod tests {
             "Base": {"entry": "baseplate", "params": {"width": 4, "depth": 3}},
             "gone": null
         });
-        let r = rows(&items);
+        let r = rows(&items, None);
         assert_eq!(r.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["Base", "Gridfinity bin 2x1x6", "Gridfinity drawer 400x300"]);
         assert_eq!(r[1], Row { id: "Gridfinity bin 2x1x6".into(), name: "bin 2x1x6".into(), kind: "Eco bin".into(), size: "2 x 1".into(), height: "6 u".into(), label: "M3, M4".into() });
         assert_eq!((r[0].kind.as_str(), r[0].size.as_str()), ("Base plate", "4 x 3"));
         assert_eq!(r[2].size, "400 x 300 mm");
+        // a part whose body was deleted in the design is left out
+        let bodies = vec!["Base (2)".to_string(), "Base".to_string(), "Gridfinity drawer 400x300 Piece 1".to_string()];
+        let there: Vec<String> = rows(&items, Some(&bodies)).into_iter().map(|r| r.id).collect();
+        assert_eq!(there, ["Base", "Gridfinity drawer 400x300"]);
+        let two = json!({"Bin": {"entry": "bin", "params": {}}, "Bin (2)": {"entry": "bin", "params": {}}});
+        let left: Vec<String> = rows(&two, Some(&["Bin (2)".to_string(), "Bin (2) Label".to_string()])).into_iter().map(|r| r.id).collect();
+        assert_eq!(left, ["Bin (2)"]);
         assert_eq!(short_name("Gridfinity bin 2x1x6 (83.5 x 41.5 x 46.1 mm)"), "bin 2x1x6");
         assert_eq!(short_name("Base"), "Base");
         assert_eq!(short_name("Gridfinity bin 2x1x6 (83.5 x 41.5 x 46.1 mm) (2)"), "bin 2x1x6 (2)");

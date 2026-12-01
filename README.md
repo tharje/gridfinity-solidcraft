@@ -294,10 +294,11 @@ Dimensions follow the Gridfinity spec as implemented in gridfinity-rebuilt-opens
 ([research/SPEC.md](research/SPEC.md)). Every shape was checked by exporting STL from SolidCraft and
 measuring its cross-sections. Not yet printed: please report how it fits.
 
-> Status: 1.7.3. Needs SolidCraft 0.52.0 or newer: the bin form's size hint, the lighter preview and
-> the Gridfinity workspace use what 0.52 adds for plugins. For SolidCraft 0.50 or 0.51 use
+> Status: 1.7.3. Needs SolidCraft 0.53.0 or newer: the panel's Select and Delete buttons act on the
+> row picked in its table, which 0.53 sends, and 0.53 keeps the panel's own buttons out of the
+> Plugins group. For SolidCraft 0.52 use [1.7.2](../../releases/tag/v1.7.2); for 0.50 or 0.51,
 > [1.7.1](../../releases/tag/v1.7.1); for 0.49.1, [1.7.0](../../releases/tag/v1.7.0).
-> Tested with SolidCraft 0.52.0 through scripts/`solidcraft-cli` and in the desktop app's
+> Tested with SolidCraft 0.53.0 through scripts/`solidcraft-cli` and in the desktop app's
 > plugin dialog. SolidCraft's plugin runtime is itself experimental, so other versions may refuse the
 > package. For SolidCraft 0.46.2 or 0.47, use [Gridfinity 1.5.0](../../releases/tag/v1.5.0); for 0.45, use
 > [Gridfinity 1.4.1](../../releases/tag/v1.4.1); for 0.43 or 0.44,
@@ -394,8 +395,11 @@ built separately land where they would have with the others.
 SolidCraft 0.48 lets a plugin dock a panel. Press **Panel** in the ribbon (or open **Plugins ›
 Gridfinity › Gridfinity panel…**) and **Run**; it docks at the bottom of the window, with four tabs:
 
-- **Parts**: every part the plugin made in the design, with its size, height and label. Click a row
-  for all its settings. **Refresh** reads the design again.
+- **Parts**: every part the plugin made in the design and still there, with its size, height and
+  label. Click a row for all its settings. **Select in model** selects the part's bodies (a bin's
+  label and lid, a drawer's pieces too); **Delete part** removes the part with its timeline folder,
+  parameters and stored settings, in one undo step. **Refresh** reads the design again after a
+  change.
 - **Quick**: one click makes a common part beside what is already in the design: a 1 × 1 × 6 bin,
   a 2 × 1 × 6 bin with a scoop and a sticker tab, a 2 × 2 × 6 bin in four compartments, an eco bin
   3 × 1 × 3 and a 4 × 4 base plate.
