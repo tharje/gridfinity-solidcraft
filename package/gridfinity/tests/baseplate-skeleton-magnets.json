@@ -1,0 +1,18 @@
+{
+  "entry": "baseplate",
+  "params": {
+    "width": 3,
+    "depth": 2,
+    "bottom": "Skeletonized (less plastic)",
+    "holes_magnet": true
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 22391.363
+      }
+    },
+    "tolerance": 0.0001
+  }
+}

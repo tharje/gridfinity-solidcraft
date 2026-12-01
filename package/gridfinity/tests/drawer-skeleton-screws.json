@@ -1,0 +1,22 @@
+{
+  "entry": "drawer",
+  "params": {
+    "drawer_width": 200,
+    "drawer_depth": 150,
+    "printer_x": 256,
+    "printer_y": 256,
+    "grid": "42 mm (full)",
+    "bottom": "Skeletonized (less plastic)",
+    "holes_screw": true,
+    "layout_sheet": false
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 91298.868
+      }
+    },
+    "tolerance": 0.0001
+  }
+}

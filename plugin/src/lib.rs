@@ -357,6 +357,27 @@ fn check_label_text(o: &mut BinOptions) -> Result<(), String> {
     Ok(())
 }
 
+/// A plate's bottom: (open, skeletonized). Open: just the frame; skeletonized: a solid floor
+/// cut away under each pocket but for pads round the holes.
+fn get_bottom(p: &Map<String, Value>) -> Result<(bool, bool), String> {
+    match p.get("bottom") {
+        None | Some(Value::Null) => Ok((false, false)),
+        Some(Value::String(s)) if s.to_ascii_lowercase().starts_with("open") => Ok((true, false)),
+        Some(Value::String(s)) if s.to_ascii_lowercase().starts_with("solid") => Ok((false, false)),
+        Some(Value::String(s)) if s.to_ascii_lowercase().starts_with("skeleton") => Ok((false, true)),
+        _ => Err("bottom must be \"Solid\", \"Skeletonized (less plastic)\" or \"Open (frame only)\"".into()),
+    }
+}
+
+/// A skeletonized bottom keeps pads round the holes: it needs holes, and four per pocket.
+fn check_skeleton(pitch: [f64; 2], magnets: bool, magnet_d: f64, screws: bool) -> Result<(), String> {
+    if !magnets && !screws {
+        return Err("a skeletonized bottom keeps the floor only round the magnet and screw holes: turn Magnet holes \
+            or Screw holes on, or choose Bottom \"Open (frame only)\" for the lightest plate".into());
+    }
+    geometry::skeleton_arms(pitch, geometry::skeleton_pad(magnets, magnet_d, screws)).map(|_| ())
+}
+
 /// A baseplate's magnet and screw holes: both need a solid bottom.
 fn get_plate_holes(p: &Map<String, Value>, open: bool) -> Result<(bool, bool), String> {
     let magnets = get_b(p, &["holes_magnet", "magnets"], false)?;
@@ -419,20 +440,19 @@ pub fn parse_baseplate(params: &Value) -> Result<BaseplateOptions, String> {
     let pitch = get_pitch(p)?;
     let nx = get_u(p, "width", 3, 1, max_cells(pitch[0]))?;
     let ny = get_u(p, "depth", 3, 1, max_cells(pitch[1]))?;
-    let open = match p.get("bottom") {
-        None | Some(Value::Null) => false,
-        Some(Value::String(s)) if s.to_ascii_lowercase().starts_with("open") => true,
-        Some(Value::String(s)) if s.to_ascii_lowercase().starts_with("solid") => false,
-        _ => return Err("bottom must be \"Solid\" or \"Open (frame only)\"".into()),
-    };
+    let (open, skeleton) = get_bottom(p)?;
     let (magnets, screws) = get_plate_holes(p, open)?;
+    if skeleton {
+        check_skeleton(pitch, magnets, get_magnet(p)?[0], screws)?;
+    }
     let half = grid_label(pitch);
-    let frame = if open { " frame" } else { "" };
+    let frame = if open { " frame" } else if skeleton { " skeletonized" } else { "" };
     Ok(BaseplateOptions {
         nx,
         ny,
         pitch,
         open,
+        skeleton,
         magnets,
         magnet: get_magnet(p)?,
         screws,
@@ -705,13 +725,11 @@ pub fn parse_drawer(params: &Value) -> Result<DrawerOptions, String> {
     let pitch = get_pitch(p)?;
     let drawer = [get_mm(p, "drawer_width", 300.0, 15.0, MAX_DRAWER)?, get_mm(p, "drawer_depth", 300.0, 15.0, MAX_DRAWER)?];
     let bed = [get_mm(p, "printer_x", 256.0, 50.0, MAX_DRAWER)?, get_mm(p, "printer_y", 256.0, 50.0, MAX_DRAWER)?];
-    let open = match p.get("bottom") {
-        None | Some(Value::Null) => false,
-        Some(Value::String(s)) if s.to_ascii_lowercase().starts_with("open") => true,
-        Some(Value::String(s)) if s.to_ascii_lowercase().starts_with("solid") => false,
-        _ => return Err("bottom must be \"Solid\" or \"Open (frame only)\"".into()),
-    };
+    let (open, skeleton) = get_bottom(p)?;
     let (magnets, screws) = get_plate_holes(p, open)?;
+    if skeleton {
+        check_skeleton(pitch, magnets, get_magnet(p)?[0], screws)?;
+    }
     let piece = get_u(p, "piece", 0, 0, 999)?;
     let half = grid_label(pitch);
     Ok(DrawerOptions {
@@ -721,6 +739,7 @@ pub fn parse_drawer(params: &Value) -> Result<DrawerOptions, String> {
         filler: [get_filler(p, "filler_x", "left", "right")?, get_filler(p, "filler_y", "front", "back")?],
         half_cells: get_leftover(p)?,
         open,
+        skeleton,
         magnets,
         magnet: get_magnet(p)?,
         screws,
@@ -2012,6 +2031,12 @@ mod tests {
         assert!(parse_baseplate(&json!({"bottom": "Open (frame only)", "holes_magnet": true})).is_err());
         assert!(parse_baseplate(&json!({"bottom": "Open (frame only)", "holes_screw": true})).unwrap_err().contains("Screw holes off"));
         assert!(parse_drawer(&json!({"bottom": "Open (frame only)", "holes_screw": true})).is_err());
+        // skeletonized: holes needed, and four per pocket
+        let k = parse_baseplate(&json!({"bottom": "Skeletonized (less plastic)", "holes_magnet": true})).unwrap();
+        assert!(k.skeleton && !k.open && k.name.contains("skeletonized"));
+        assert!(parse_baseplate(&json!({"bottom": "Skeletonized (less plastic)"})).unwrap_err().contains("Magnet holes"));
+        assert!(parse_baseplate(&json!({"bottom": "Skeletonized (less plastic)", "grid": "21 mm (half)", "holes_magnet": true})).is_err());
+        assert!(parse_drawer(&json!({"bottom": "Skeletonized (less plastic)", "holes_screw": true})).unwrap().skeleton);
         let b = parse_baseplate(&json!({"holes_screw": true})).unwrap();
         assert!(b.screws && !b.magnets);
         assert!(parse_baseplate(&json!({"screws": true, "magnets": true})).unwrap().screws);

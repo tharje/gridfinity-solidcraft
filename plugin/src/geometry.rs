@@ -379,6 +379,8 @@ pub struct BaseplateOptions {
     pub pitch: [f64; 2],
     /// Frame only: the pockets go right through (no floor, so no magnet or screw holes).
     pub open: bool,
+    /// Skeletonized: the floor under each pocket cut away but for pads round the holes.
+    pub skeleton: bool,
     pub magnets: bool,
     /// Magnet hole diameter and depth (mm).
     pub magnet: [f64; 2],
@@ -538,6 +540,46 @@ fn hole_axis(c: f64, origin: f64, pitch: f64) -> Vec<f64> {
         k += 1;
     }
     v
+}
+
+/// A skeletonized plate's pads: the wall left round the biggest hole in them (mm), and the
+/// rounding of the cut's corners, as gridfinity-rebuilt has them.
+pub(crate) const SKELETON_WALL: f64 = 2.0;
+pub(crate) const SKELETON_R: f64 = 2.0;
+
+/// The pad round each hole of a skeletonized plate: half its size (mm), the biggest hole's
+/// radius (a magnet, or a screw's countersink) plus the wall.
+pub(crate) fn skeleton_pad(magnets: bool, magnet_d: f64, screws: bool) -> f64 {
+    let d = if magnets { magnet_d } else { 0.0 }.max(if screws { PLATE_SCREW_HEAD_D } else { 0.0 });
+    d / 2.0 + SKELETON_WALL
+}
+
+/// The half-widths along X and Y of the cross a skeletonized plate cuts out under each pocket:
+/// what the pads round the holes leave between them. The pads need four holes per pocket, so
+/// the full grid or a custom size big enough for two holes a side.
+pub fn skeleton_arms(pitch: [f64; 2], pad: f64) -> Result<[f64; 2], String> {
+    let arm = |p: f64| -> Result<f64, String> {
+        let off = if p == PITCH { HOLE_OFFSET } else if p == HALF_PITCH { 0.0 } else { p / 2.0 - (PITCH / 2.0 - HOLE_OFFSET) };
+        let w = off - pad;
+        if off < MAGNET_D || w < 3.0 {
+            return Err("a skeletonized bottom needs four holes per pocket with room between them: use the 42 mm grid \
+                (or a custom size of 42 mm or more), or choose Bottom \"Solid\"".into());
+        }
+        Ok(w)
+    };
+    Ok([arm(pitch[0])?, arm(pitch[1])?])
+}
+
+/// The cross cut out under a pocket centred at `c`, `half` its half-size (the pocket's bottom)
+/// and `arm` its arms' half-widths: a closed line with its outer corners rounded.
+pub(crate) fn skeleton_items(c: [f64; 2], half: [f64; 2], arm: [f64; 2]) -> Vec<Value> {
+    let ([a, b], [wx, wy]) = (half, arm);
+    let pts = [[a, -wy], [a, wy], [wx, wy], [wx, b], [-wx, b], [-wx, wy], [-a, wy], [-a, -wy], [-wx, -wy], [-wx, -b], [wx, -b], [wx, -wy]];
+    let pts: Vec<Value> = pts.iter().map(|[x, y]| json!([r4(c[0] + x), r4(c[1] + y)])).collect();
+    let id = |i: usize| if i == 0 { "l1.start".to_string() } else { format!("l{i}.end") };
+    let outer: Vec<String> = [0, 1, 3, 4, 6, 7, 9, 10].iter().map(|&i| id(i)).collect();
+    vec![cmd("sketch.line", json!({"points": pts, "closed": true})),
+         cmd("sketch.fillet", json!({"points": outer, "radius": SKELETON_R}))]
 }
 
 /// A rectangular block of cells: its corner, cell counts and cell size.
@@ -1161,6 +1203,7 @@ pub fn baseplate_piece(o: &BaseplateOptions) -> crate::plate::Piece {
         cells: Block { corner, nx: o.nx, ny: o.ny, pitch: o.pitch },
         h: crate::plate::plate_height(o.open, magnets, screws, o.magnet[1]),
         open: o.open,
+        skeleton: o.skeleton,
         magnets,
         magnet: o.magnet,
         screws,
@@ -1490,7 +1533,7 @@ mod tests {
         assert_eq!(circles(&c), vec![(8.0, 12.5), (32.0, 12.5)]);
         // outside 39.5 x 24.5, feet the same at the top
         assert!(c.iter().any(|v| v["command"] == "sketch.rectangle.rounded" && v["params"]["p1"] == json!([39.75, 24.75])));
-        let p = BaseplateOptions { nx: 1, ny: 1, pitch: [40.0, 25.0], open: false, magnets: true, magnet: MAGNET, screws: false, filler: [0.0; 4], half_cells: false, origin: [0.0, 0.0], name: "Plate".into(), leave_out: vec![] };
+        let p = BaseplateOptions { nx: 1, ny: 1, pitch: [40.0, 25.0], open: false, skeleton: false, magnets: true, magnet: MAGNET, screws: false, filler: [0.0; 4], half_cells: false, origin: [0.0, 0.0], name: "Plate".into(), leave_out: vec![] };
         let pc = baseplate_commands(&p);
         let magnets = |c: &[Value]| -> Vec<Value> { c.iter().filter(|v| v["params"]["diameter"] == json!(MAGNET_D)).cloned().collect() };
         assert_eq!(circles(&magnets(&pc)), circles(&c));
@@ -1501,8 +1544,28 @@ mod tests {
     }
 
     #[test]
+    fn skeletonized_plate_cuts_a_cross_under_each_pocket_leaving_pads() {
+        let pad = skeleton_pad(true, MAGNET_D, false);
+        assert_eq!(pad, 3.25 + SKELETON_WALL);
+        // the arms reach to 13 - 5.25 from the middle, as gridfinity-rebuilt's cutter does
+        assert_eq!(skeleton_arms([PITCH; 2], pad).unwrap(), [7.75, 7.75]);
+        assert!(skeleton_arms([HALF_PITCH; 2], pad).is_err());
+        assert!(skeleton_arms([30.0, 42.0], pad).is_err());
+        let o = BaseplateOptions { nx: 2, ny: 1, pitch: [PITCH; 2], open: false, skeleton: true, magnets: true, magnet: MAGNET, screws: false,
+                                   filler: [0.0; 4], half_cells: false, origin: [0.0, 0.0], name: "P".into(), leave_out: vec![] };
+        let c = baseplate_commands(&o);
+        let cut: Vec<&Value> = c.iter().filter(|v| v["command"] == "sketch.create" && v["params"]["name"] == "P Skeleton").collect();
+        assert_eq!(cut.len(), 1, "one cross, in the first cell, patterned with it");
+        let line = c.iter().find(|v| v["command"] == "sketch.line" && v["params"]["points"].as_array().unwrap().len() == 12).unwrap();
+        // the cross spans the pocket's bottom, 0.4 mm in: 42 - 2 x (0.7 + 2.15 + 0.4)
+        let xs: Vec<f64> = line["params"]["points"].as_array().unwrap().iter().map(|p| p[0].as_f64().unwrap()).collect();
+        let span = xs.iter().cloned().fold(f64::MIN, f64::max) - xs.iter().cloned().fold(f64::MAX, f64::min);
+        assert!((span - 35.5).abs() < 1e-9, "{span}");
+    }
+
+    #[test]
     fn baseplate_is_one_cell_repeated_with_rounded_corners() {
-        let c = baseplate_commands(&BaseplateOptions { nx: 3, ny: 2, pitch: [PITCH; 2], open: false, magnets: false, magnet: MAGNET, screws: false, filler: [0.0; 4], half_cells: false, origin: [0.0, 0.0], name: "Plate".into(), leave_out: vec![] });
+        let c = baseplate_commands(&BaseplateOptions { nx: 3, ny: 2, pitch: [PITCH; 2], open: false, skeleton: false, magnets: false, magnet: MAGNET, screws: false, filler: [0.0; 4], half_cells: false, origin: [0.0, 0.0], name: "Plate".into(), leave_out: vec![] });
         let pockets = c.iter().filter(|v| v["command"] == "sketch.rectangle.rounded" && v["params"]["radius"] == json!(3.95)).count();
         assert_eq!(pockets, 1);
         // a row of 3, then 2 rows
@@ -1525,7 +1588,7 @@ mod tests {
         o.div_x = 10;
         o.div_y = 10;
         assert!(bin_commands(&o).len() < 100);
-        let p = BaseplateOptions { nx: 24, ny: 24, pitch: [HALF_PITCH; 2], open: false, magnets: true, magnet: MAGNET, screws: false, filler: [0.0; 4], half_cells: false, origin: [0.0, 0.0], name: "P".into(), leave_out: vec![] };
+        let p = BaseplateOptions { nx: 24, ny: 24, pitch: [HALF_PITCH; 2], open: false, skeleton: false, magnets: true, magnet: MAGNET, screws: false, filler: [0.0; 4], half_cells: false, origin: [0.0, 0.0], name: "P".into(), leave_out: vec![] };
         assert!(baseplate_commands(&p).len() < 100);
     }
 }

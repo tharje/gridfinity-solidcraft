@@ -119,6 +119,9 @@ pub struct Piece {
     pub cells: Block,
     pub h: f64,
     pub open: bool,
+    /// Skeletonized (as gridfinity-rebuilt's plates): under each pocket the floor is cut away in
+    /// a cross, leaving a pad round each magnet and screw hole, to save filament.
+    pub skeleton: bool,
     /// Magnet holes and screw holes (in the same spots), and the corner of the grid they line
     /// up with.
     pub magnets: bool,
@@ -460,7 +463,22 @@ pub fn first_cell(out: &mut Vec<Value>, p: &Piece) {
     if p.screws && !half {
         screw_holes(out, b, one, p.grid_origin, floor, json!([b]));
     }
+    // Skeletonized: the floor under the pocket cut away from below, up into the pocket, but for
+    // a pad round each hole (checked when parsed: four holes per pocket)
+    if p.skeleton {
+        let pad = crate::geometry::skeleton_pad(p.magnets, p.magnet[0], p.screws);
+        if let Ok(arm) = crate::geometry::skeleton_arms(p.cells.pitch, pad) {
+            let inset = a + c + SKELETON_INSET;
+            let centre = [corner[0] + px / 2.0, corner[1] + py / 2.0];
+            sketch(out, -0.5, &n("Skeleton"), crate::geometry::skeleton_items(centre, [px / 2.0 - inset, py / 2.0 - inset], arm));
+            out.push(extrude(&n("Skeleton"), floor + 0.6, Op::Cut(b), None, "positive"));
+        }
+    }
 }
+
+/// How far a skeletonized plate's cut stays inside the bottom of its pocket (mm), so the two
+/// don't share an edge.
+const SKELETON_INSET: f64 = 0.4;
 
 /// How many half cells `p` gets in its filler.
 pub fn half_cell_count(p: &Piece) -> u32 {
@@ -581,7 +599,7 @@ mod tests {
     #[test]
     fn corners_left_by_cells_left_out_are_rounded() {
         // kinghat's plate (#2): 3 x 3 without the back left, the middle and the front right cell
-        let o = BaseplateOptions { nx: 3, ny: 3, pitch: [PITCH; 2], open: false, magnets: false, magnet: MAGNET, screws: false,
+        let o = BaseplateOptions { nx: 3, ny: 3, pitch: [PITCH; 2], open: false, skeleton: false, magnets: false, magnet: MAGNET, screws: false,
             filler: [0.0; 4], half_cells: false, origin: [0.0, 0.0], name: "P".into(), leave_out: vec![[1, 3], [2, 2], [3, 1]] };
         let (mut outer, mut inner) = cut_corners(&baseplate_piece(&o));
         let key = |v: &([f64; 2], [f64; 2])| format!("{:?}", v);
@@ -602,7 +620,7 @@ mod tests {
     }
 
     fn plate(magnets: bool, screws: bool, pitch: f64) -> Vec<Value> {
-        let o = BaseplateOptions { nx: 2, ny: 3, pitch: [pitch; 2], open: false, magnets, magnet: MAGNET, screws, filler: [0.0; 4],
+        let o = BaseplateOptions { nx: 2, ny: 3, pitch: [pitch; 2], open: false, skeleton: false, magnets, magnet: MAGNET, screws, filler: [0.0; 4],
             half_cells: false, origin: [0.0, 0.0], name: "P".into(), leave_out: vec![] };
         let mut out = Vec::new();
         piece_commands(&mut out, &baseplate_piece(&o));

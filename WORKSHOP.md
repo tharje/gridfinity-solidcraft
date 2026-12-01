@@ -25,8 +25,8 @@ the History bar, one undo step, and it keeps working without the plugin.
 
 ## Baseplates and drawers
 
-- Baseplates with a solid or open bottom, magnet and screw holes, fillers, half cells in the
-  leftover space and cells left out for spaces that aren't rectangles.
+- Baseplates with a solid, **skeletonized** (less plastic) or open bottom, magnet and screw holes,
+  fillers, half cells in the leftover space and cells left out for spaces that aren't rectangles.
 - **Drawer plates**: give the inside of the drawer (or click its floor) and the size of your print
   bed. The plate is split into pieces that fit, joined with dovetail tabs (or cut straight, with
   the tabs turned off), and comes with a drawing of the layout.
