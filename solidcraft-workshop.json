@@ -3,7 +3,7 @@
   "id": "gridfinity",
   "name": "Gridfinity",
   "kind": "plugin",
-  "version": "1.7.3",
+  "version": "1.7.4",
   "licence": "MIT",
   "min_app_version": "0.53.0",
   "summary": "Gridfinity bins (also L, T and U shapes), lids, baseplates and drawer plates split to fit your printer, as editable SolidCraft features.",
@@ -29,7 +29,7 @@
   ],
   "files": [
     {
-      "asset": "gridfinity-1.7.3.zip",
+      "asset": "gridfinity-1.7.4.zip",
       "role": "package"
     },
     {
