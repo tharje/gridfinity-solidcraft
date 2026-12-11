@@ -365,12 +365,17 @@ pub fn parse_bin(params: &Value) -> Result<BinOptions, String> {
     Ok(o)
 }
 
+/// The label's text without a leading icon tag ("[nut] M3" -> "M3"): only that is set on the tab.
+fn bare_text<'a>(o: &BinOptions, label: &'a str) -> &'a str {
+    icons::split_icon(label, o.icon).map_or(label, |(_, t)| t)
+}
+
 /// Why a label tab has no room for text: the tab is narrow, or the stacking lip covers its back.
 /// Says how wide the tab must be, how tall the bin must be, or that turning the lip off is enough.
 fn too_low(o: &BinOptions) -> String {
     let fits = |units: u32, lip: bool, label_w: f64| {
         let q = BinOptions { units, sized_units: units, lip, label_w, ..o.clone() };
-        label_areas(&q).iter().zip(&o.label_text).all(|(a, t)| a.3 / text_depth(t) >= 2.0)
+        label_areas(&q).iter().zip(&o.label_text).all(|(a, t)| a.3 / text_depth(bare_text(o, t)) >= 2.0)
     };
     let wider = (o.label_w.floor() as u32 + 1..=geometry::LABEL_W_MAX as u32).find(|&w| fits(o.units, o.lip, w as f64));
     let taller = (o.units + 1..=o.units + 10).find(|&k| fits(k, o.lip, o.label_w));
@@ -407,20 +412,20 @@ fn check_label_text(o: &mut BinOptions) -> Result<(), String> {
         if t.is_empty() {
             continue;
         }
-        icons::split_icon(t, o.icon)?;
+        let text = icons::split_icon(t, o.icon)?.1;
         // a shaped bin: the tab must be there for its whole width
         if [x - w / 2.0, x, x + w / 2.0].iter().any(|&px| o.left_out_at(px, y)) {
             return Err(format!("Label \"{t}\" is for compartment {} (from the back, left to right), and its label tab \
                 reaches over a cell left out: leave that label empty (write ;; for it), or use more dividers.", i + 1));
         }
         let h = label_size(o, t, w, d);
-        if d / text_depth(t) < 2.0 {
+        if d / text_depth(text) < 2.0 {
             return Err(too_low(o));
         }
         if h < 2.0 {
             return Err(format!("\"{t}\" does not fit on its label tab ({w:.0} mm wide): make it shorter or the bin wider."));
         }
-        if geometry::label_width(o, t, h) > w + 0.01 || h * text_depth(t) > d + 0.01 {
+        if geometry::label_width(o, t, h) > w + 0.01 || h * text_depth(text) > d + 0.01 {
             return Err(format!("\"{t}\" at {h} mm does not fit on its label tab ({w:.0} x {d:.0} mm): make the text smaller, \
                 or set Label text size to 0 to fit it automatically."));
         }
@@ -2538,6 +2543,32 @@ mod tests {
         let many = vec!["M3x10"; 17].join(";");
         assert!(parse_bin(&json!({"width": 4, "depth": 4, "dividers_x": 5, "dividers_y": 5, "inside_label_text": many}))
             .is_ok());
+    }
+
+    #[test]
+    fn an_inline_icon_tag_is_not_text_when_a_label_must_fit_its_tab() {
+        // "[nut] M3" is the icon "nut" and the text "M3": the brackets must not count as text
+        // that hangs below the line, or a tab that fits "M3" is called too small.
+        // a divider across the bin leaves each compartment a shallow tab: the case where it showed
+        let base = json!({"width": 1, "depth": 1, "height": 2, "dividers_y": 1, "lip": true});
+        let with = |extra: Value| {
+            let mut v = base.clone();
+            v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            v
+        };
+        let dropdown = with(json!({"inside_label_text": "M3; M3", "inside_label_icon": "Hex nut"}));
+        let inline = with(json!({"inside_label_text": "[nut] M3; [washer] M3"}));
+        assert!(parse_bin(&dropdown).is_ok());
+        assert!(parse_bin(&inline).is_ok(), "{:?}", parse_bin(&inline).err());
+        // text that really descends still needs the taller tab, icon or not
+        let low = |text: &str, icon: Option<&str>| {
+            let mut v = base.clone();
+            v["inside_label_text"] = json!(text);
+            if let Some(i) = icon { v["inside_label_icon"] = json!(i); }
+            parse_bin(&v).is_ok()
+        };
+        assert_eq!(low("[nut] gypsy; [nut] gypsy", None), low("gypsy; gypsy", Some("Hex nut")));
+        assert!(!low("[nut] gypsy; [nut] gypsy", None) || low("gypsy; gypsy", Some("Hex nut")));
     }
 
     #[test]

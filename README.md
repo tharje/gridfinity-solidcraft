@@ -328,7 +328,7 @@ Dimensions follow the Gridfinity spec as implemented in gridfinity-rebuilt-opens
 ([research/SPEC.md](research/SPEC.md)). Every shape was checked by exporting STL from SolidCraft and
 measuring its cross-sections. Not yet printed: please report how it fits.
 
-> Status: 1.7.4. Needs SolidCraft 0.53.0 or newer: the panel's Select and Delete buttons act on the
+> Status: 1.7.5. Needs SolidCraft 0.53.0 or newer: the panel's Select and Delete buttons act on the
 > row picked in its table, which 0.53 sends, and 0.53 keeps the panel's own buttons out of the
 > Plugins group. For SolidCraft 0.52 use [1.7.2](../../releases/tag/v1.7.2); for 0.50 or 0.51,
 > [1.7.1](../../releases/tag/v1.7.1); for 0.49.1, [1.7.0](../../releases/tag/v1.7.0).
@@ -339,11 +339,11 @@ measuring its cross-sections. Not yet printed: please report how it fits.
 > [Gridfinity 1.3.1](../../releases/tag/v1.3.1).
 
 ## Install
-Download `gridfinity-1.7.4.zip` from the [latest release](../../releases/latest), then in SolidCraft:
+Download `gridfinity-1.7.5.zip` from the [latest release](../../releases/latest), then in SolidCraft:
 **Plugins › Install plugin…** (or **Preferences › Plugins**) and pick the zip. From a script:
 
 ```json
-{"commands": [{"command": "plugin.install", "params": {"path": "gridfinity-1.7.4.zip"}}]}
+{"commands": [{"command": "plugin.install", "params": {"path": "gridfinity-1.7.5.zip"}}]}
 ```
 
 Add `"replace": true` to update an installed version. You can also unpack the zip into
