@@ -51,8 +51,9 @@ one undo step, editable afterwards, and they keep working without the plugin.
   design, so parts made one after the other stand side by side instead of in each other
   ([picture](docs/images/placement-free-spot.png)). A position you give is kept, and
   "At the position" always uses it, 0 included. Edit bin keeps a bin where it is.
-- **Half sizes** (42 mm grid): Width and Depth can be a whole number and a half, 1.5, 2.5 and so
-  on. The bin stands on full feet where they fit and a row of half feet (21 × 42 mm) along the
+- **Half sizes** (42 mm grid): tick **Plus a half cell across X** or **across Y** under Width and
+  Depth (which step with the up/down arrows) for a half more, 1.5, 2.5 and so on; a script may
+  also give `width` 1.5 directly. The bin stands on full feet where they fit and a row of half feet (21 × 42 mm) along the
   right or the back, with a 21 × 21 mm foot in the corner when both are half, so it fills a base
   plate's half cells (checked: no overlap at rest on a plate with half cells). Magnet and screw
   holes, eco feet, dividers, scoops, labels and a flat lid work as on any bin; cells left out and a
@@ -328,7 +329,7 @@ Dimensions follow the Gridfinity spec as implemented in gridfinity-rebuilt-opens
 ([research/SPEC.md](research/SPEC.md)). Every shape was checked by exporting STL from SolidCraft and
 measuring its cross-sections. Not yet printed: please report how it fits.
 
-> Status: 1.7.5. Needs SolidCraft 0.53.0 or newer: the panel's Select and Delete buttons act on the
+> Status: 1.7.6. Needs SolidCraft 0.53.0 or newer: the panel's Select and Delete buttons act on the
 > row picked in its table, which 0.53 sends, and 0.53 keeps the panel's own buttons out of the
 > Plugins group. For SolidCraft 0.52 use [1.7.2](../../releases/tag/v1.7.2); for 0.50 or 0.51,
 > [1.7.1](../../releases/tag/v1.7.1); for 0.49.1, [1.7.0](../../releases/tag/v1.7.0).
@@ -339,11 +340,11 @@ measuring its cross-sections. Not yet printed: please report how it fits.
 > [Gridfinity 1.3.1](../../releases/tag/v1.3.1).
 
 ## Install
-Download `gridfinity-1.7.5.zip` from the [latest release](../../releases/latest), then in SolidCraft:
+Download `gridfinity-1.7.6.zip` from the [latest release](../../releases/latest), then in SolidCraft:
 **Plugins › Install plugin…** (or **Preferences › Plugins**) and pick the zip. From a script:
 
 ```json
-{"commands": [{"command": "plugin.install", "params": {"path": "gridfinity-1.7.5.zip"}}]}
+{"commands": [{"command": "plugin.install", "params": {"path": "gridfinity-1.7.6.zip"}}]}
 ```
 
 Add `"replace": true` to update an installed version. You can also unpack the zip into

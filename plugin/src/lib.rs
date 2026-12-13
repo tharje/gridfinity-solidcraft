@@ -53,6 +53,22 @@ fn get_cells(p: &Map<String, Value>, key: &str, max: u64, pitch: f64) -> Result<
     Ok((whole as u32, half))
 }
 
+/// The form's Width or Depth (whole cells, so it gets up/down arrows) with its "a half more" tick
+/// box; a script may still give 1.5 directly. The same limits as a typed half.
+fn get_cells_and_tick(p: &Map<String, Value>, key: &str, tick: &str, max: u64, pitch: f64) -> Result<(u32, bool), String> {
+    let (whole, half) = get_cells(p, key, max, pitch)?;
+    if half || !get_b(p, &[tick], false)? {
+        return Ok((whole, half));
+    }
+    if pitch != PITCH {
+        return Err(format!("{tick}: half cells (1.5, 2.5, ...) need the 42 mm grid; on the half or a custom grid give whole cells"));
+    }
+    if whole as u64 + 1 > max {
+        return Err(format!("{key} with a half more is over the {max} cells that fit"));
+    }
+    Ok((whole, true))
+}
+
 /// The first of `keys` that is present: the dialog's name, then older/script names.
 fn pick<'a>(p: &'a Map<String, Value>, keys: &[&'a str]) -> (&'a str, Option<&'a Value>) {
     for k in keys {
@@ -201,8 +217,8 @@ pub fn parse_bin(params: &Value) -> Result<BinOptions, String> {
     let p = params.as_object().unwrap_or(&empty);
     let pitch = get_pitch(p)?;
     // smaller cells may be more of them for the same overall size
-    let (nx, half_x) = get_cells(p, "width", max_cells(pitch[0]), pitch[0])?;
-    let (ny, half_y) = get_cells(p, "depth", max_cells(pitch[1]), pitch[1])?;
+    let (nx, half_x) = get_cells_and_tick(p, "width", "half_width", max_cells(pitch[0]), pitch[0])?;
+    let (ny, half_y) = get_cells_and_tick(p, "depth", "half_depth", max_cells(pitch[1]), pitch[1])?;
     let units = get_u(p, "height", 3, 2, MAX_UNITS)?;
     let half = grid_label(pitch);
     let lip = get_b(p, &["stacking_lip"], true)?;
@@ -2871,6 +2887,25 @@ mod tests {
         // a lid beside the bin takes room too
         assert_eq!(footprint("bin", &json!({"width": 2, "lid": "Flat"})).unwrap(), [84.0 + 10.0 + 83.5, 42.0]);
         assert_eq!(footprint("baseplate", &json!({"width": 2, "depth": 1, "filler_left": 5})).unwrap(), [89.0, 42.0]);
+    }
+
+    #[test]
+    fn the_form_adds_a_half_cell_with_a_tick_box_so_width_can_be_whole_cells() {
+        // the form's Width and Depth are whole numbers (they get up/down arrows); a half more is a tick box
+        let o = parse_bin(&json!({"width": 1, "half_width": true})).unwrap();
+        assert_eq!((o.nx, o.ny, o.half), (1, 1, [true, false]));
+        let o = parse_bin(&json!({"width": 2, "depth": 1, "half_depth": true})).unwrap();
+        assert_eq!((o.nx, o.ny, o.half), (2, 1, [false, true]));
+        // the same bin as width 1.5, and a 1.5 given with the tick box is still 1.5
+        assert_eq!(parse_bin(&json!({"width": 1, "half_width": true})).unwrap().name,
+                   parse_bin(&json!({"width": 1.5})).unwrap().name);
+        assert_eq!(parse_bin(&json!({"width": 1.5, "half_width": true})).unwrap().half, [true, false]);
+        // unticked changes nothing; the same limits as a typed half
+        assert_eq!(parse_bin(&json!({"width": 2, "half_width": false})).unwrap().half, [false, false]);
+        assert!(parse_bin(&json!({"grid": "21 mm (half)", "width": 1, "half_width": true})).unwrap_err().contains("42 mm grid"));
+        assert!(parse_bin(&json!({"width": 24, "half_width": true})).is_err());
+        assert!(parse_bin(&json!({"width": 2, "depth": 2, "half_width": true, "leave_out": "1-1"})).is_err());
+        assert!(parse_bin(&json!({"width": 1, "half_depth": true, "lid": "Stackable"})).unwrap_err().contains("whole cells"));
     }
 
     #[test]
