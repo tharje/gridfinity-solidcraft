@@ -36,6 +36,32 @@ fn get_u(p: &Map<String, Value>, key: &str, default: u64, min: u64, max: u64) ->
     }
 }
 
+/// A bin's height in 7 mm units, from 2 to MAX_UNITS: whole or not (3.5). Text with a decimal
+/// comma ("3,5") is read too. Rounded to 0.01 so the name and parameter stay readable. The form
+/// has two fields: `height` in whole units (an integer field gets up/down arrows) and, shown in
+/// its place when `height_decimals` is ticked, `height_exact` with decimals.
+fn get_height(p: &Map<String, Value>) -> Result<f64, String> {
+    let (key, default) = if get_b(p, &["height_decimals"], false)? { ("height_exact", 3.5) } else { ("height", 3.0) };
+    let n = match p.get(key) {
+        None | Some(Value::Null) => Some(default),
+        Some(Value::String(s)) => s.trim().replace(',', ".").parse::<f64>().ok(),
+        Some(v) => v.as_f64(),
+    };
+    match n.map(|n| (n * 100.0).round() / 100.0) {
+        Some(n) if (2.0..=MAX_UNITS as f64).contains(&n) => Ok(n),
+        _ => Err(format!("height must be from 2 to {MAX_UNITS} units, e.g. 3 or 3.5")),
+    }
+}
+
+/// Sets a bin's height as the one `height` key: the form's decimal field and its tick box go.
+fn set_height(p: &mut Value, v: f64) {
+    p["height"] = if v.fract().abs() < 1e-9 { json!(v as u64) } else { json!(v) };
+    if let Some(m) = p.as_object_mut() {
+        m.remove("height_decimals");
+        m.remove("height_exact");
+    }
+}
+
 /// A bin's width or depth: whole cells from 1 to `max`, or on the 42 mm grid a whole number and
 /// a half (1.5, 2.5, ...), for a row of half feet. Returns the whole cells and whether a half
 /// is added.
@@ -219,7 +245,7 @@ pub fn parse_bin(params: &Value) -> Result<BinOptions, String> {
     // smaller cells may be more of them for the same overall size
     let (nx, half_x) = get_cells_and_tick(p, "width", "half_width", max_cells(pitch[0]), pitch[0])?;
     let (ny, half_y) = get_cells_and_tick(p, "depth", "half_depth", max_cells(pitch[1]), pitch[1])?;
-    let units = get_u(p, "height", 3, 2, MAX_UNITS)?;
+    let units = get_height(p)?;
     let half = grid_label(pitch);
     let lip = get_b(p, &["stacking_lip"], true)?;
     let (solid, eco) = match p.get("inside") {
@@ -389,12 +415,13 @@ fn bare_text<'a>(o: &BinOptions, label: &'a str) -> &'a str {
 /// Why a label tab has no room for text: the tab is narrow, or the stacking lip covers its back.
 /// Says how wide the tab must be, how tall the bin must be, or that turning the lip off is enough.
 fn too_low(o: &BinOptions) -> String {
-    let fits = |units: u32, lip: bool, label_w: f64| {
+    let fits = |units: f64, lip: bool, label_w: f64| {
         let q = BinOptions { units, sized_units: units, lip, label_w, ..o.clone() };
         label_areas(&q).iter().zip(&o.label_text).all(|(a, t)| a.3 / text_depth(bare_text(o, t)) >= 2.0)
     };
     let wider = (o.label_w.floor() as u32 + 1..=geometry::LABEL_W_MAX as u32).find(|&w| fits(o.units, o.lip, w as f64));
-    let taller = (o.units + 1..=o.units + 10).find(|&k| fits(k, o.lip, o.label_w));
+    // the next whole height up, then whole units from there
+    let taller = (1..=10).map(|k| o.units.floor() + k as f64).find(|&k| fits(k, o.lip, o.label_w));
     let lip_off = o.lip && fits(o.units, false, o.label_w);
     let mut fix = Vec::new();
     if let Some(w) = wider {
@@ -879,13 +906,13 @@ pub struct Runner {
 /// becomes an expression over the parameter; numbers that don't change, or don't change
 /// evenly (a label tab that stops growing at 12 mm), stay as they are.
 fn parametric_height(o: &BinOptions, base: Vec<Value>) -> Vec<Value> {
-    let taller = |k: u32| bin_commands(&BinOptions { units: o.units + k, ..o.clone() });
+    let taller = |k: u32| bin_commands(&BinOptions { units: o.units + k as f64, ..o.clone() });
     let (one, two) = (Value::Array(taller(1)), Value::Array(taller(2)));
     let mut base = Value::Array(base);
     if !same_shape(&base, &one) || !same_shape(&base, &two) {
         return match base { Value::Array(v) => v, _ => unreachable!() };
     }
-    let u = o.units as f64;
+    let u = o.units;
     follow(&mut base, &one, &two, &|v0, step| {
         let a = geometry::r4(v0 - step * u);
         let step = geometry::r4(step);
@@ -1109,8 +1136,8 @@ pub fn with_current_values(params: &Value, names: &Value, list: &[Value]) -> Val
     let current = |plan_name: &str| names.get(plan_name).and_then(|n| n.as_str())
         .and_then(|n| list.iter().find(|q| q["name"].as_str() == Some(n)));
     if let Some(v) = current("Height_units").and_then(|q| q["value"].as_f64()) {
-        if v.fract().abs() < 1e-9 && v >= 1.0 {
-            p["height"] = json!(v as u64);
+        if v >= 1.0 {
+            set_height(&mut p, v);
         }
     }
     let mut texts: Vec<String> = match p.get("inside_label_text").and_then(|t| t.as_str()) {
@@ -1151,10 +1178,17 @@ pub fn apply_edits(params: &Value, edits: &Value) -> Value {
         p = json!({});
     }
     // the form calls width and depth cells_x and cells_y, so they sort together at the top
-    for (key, keys) in [("width", ["cells_x", "width"]), ("depth", ["cells_y", "depth"]), ("height", ["height", "height"])] {
+    for (key, keys, tick) in [("width", ["cells_x", "width"], "half_width"), ("depth", ["cells_y", "depth"], "half_depth")] {
         if let Some(v) = keys.iter().find_map(|k| edits.get(*k).and_then(|v| v.as_f64()).filter(|&v| v > 0.0)) {
             p[key] = if v.fract() == 0.0 { json!(v as u64) } else { json!(v) };
+            // the edit's value is the whole size: a stored tick box would add another half
+            if let Some(m) = p.as_object_mut() {
+                m.remove(tick);
+            }
         }
+    }
+    if let Some(v) = edits.get("height").and_then(|v| v.as_f64()).filter(|&v| v > 0.0) {
+        set_height(&mut p, v);
     }
     for key in ["dividers_x", "dividers_y"] {
         if let Some(v) = edits.get(key).and_then(|v| v.as_i64()).filter(|&v| v >= 0) {
@@ -1275,7 +1309,8 @@ pub fn bin_dialog(values: &Value) -> Value {
         }
         Err(e) => e,
     };
-    json!({"height": {"hint": hint}})
+    // under whichever of the two height fields is shown
+    json!({"height": {"hint": hint}, "height_exact": {"hint": hint}})
 }
 
 /// The `edit` fields filled in with what a bin has (#20), so the dialog shows its size and
@@ -1286,7 +1321,8 @@ pub fn edit_fields(params: &Value) -> Result<Value, String> {
     let yes_no = |b: bool| if b { "Yes" } else { "No" };
     let size = |n: u32, h: bool| if h { json!(n as f64 + 0.5) } else { json!(n) };
     Ok(json!({
-        "cells_x": size(o.nx, o.half[0]), "cells_y": size(o.ny, o.half[1]), "height": o.units,
+        "cells_x": size(o.nx, o.half[0]), "cells_y": size(o.ny, o.half[1]),
+        "height": if o.units.fract() == 0.0 { json!(o.units as u64) } else { json!(o.units) },
         "leave_out": if o.leave_out.is_empty() { "-".to_string() } else { cells_text(&o.leave_out) },
         "dividers_x": if drawn { 0 } else { o.div_x }, "dividers_y": if drawn { 0 } else { o.div_y },
         "compartments": if drawn { layout_text(&o) } else { "-".to_string() },
@@ -2228,9 +2264,53 @@ mod tests {
     }
 
     #[test]
+    fn heights_in_between_whole_units() {
+        let o = parse_bin(&json!({"width": 2, "height": 3.5})).unwrap();
+        assert_eq!(o.units, 3.5);
+        assert!(o.name.starts_with("Gridfinity bin 2x1x3.5 ("), "{}", o.name);
+        assert_eq!(bin_size(&o)[2], bin_size(&parse_bin(&json!({"width": 2, "height": 3})).unwrap())[2] + 3.5);
+        // typed with a decimal comma
+        assert_eq!(parse_bin(&json!({"height": "3,5"})).unwrap().units, 3.5);
+        assert!(parse_bin(&json!({"height": 1.5})).is_err());
+        assert!(parse_bin(&json!({"height": 20.5})).is_err());
+        assert!(parse_bin(&json!({"height": "hoch"})).is_err());
+        // the parameter starts at 3.5 and the edit dialog shows 3.5
+        let (_, c) = plan("bin", &json!({"width": 2, "height": 3.5, "inside_label_tab": "For sticker"})).unwrap();
+        assert_eq!(c[0]["params"]["expression"], "3.5");
+        assert_eq!(edit_fields(&json!({"height": 3.5})).unwrap()["height"], json!(3.5));
+        assert_eq!(apply_edits(&json!({"height": 3}), &json!({"height": 4.5}))["height"], json!(4.5));
+        let list = vec![json!({"name": "Height_units", "value": 4.5})];
+        assert_eq!(with_current_values(&json!({"height": 3}), &json!({"Height_units": "Height_units"}), &list)["height"], json!(4.5));
+    }
+
+    #[test]
+    fn the_form_takes_decimals_in_its_second_height_field() {
+        // ticked: the decimal field counts, the whole-unit one (still in the form, hidden) not
+        let o = parse_bin(&json!({"width": 2, "height": 3, "height_decimals": true, "height_exact": 3.5})).unwrap();
+        assert_eq!(o.units, 3.5);
+        assert!(o.name.starts_with("Gridfinity bin 2x1x3.5 ("), "{}", o.name);
+        assert_eq!(parse_bin(&json!({"height": 4, "height_decimals": false, "height_exact": 3.5})).unwrap().units, 4.0);
+        assert_eq!(parse_bin(&json!({"height_decimals": true})).unwrap().units, 3.5);
+        assert!(parse_bin(&json!({"height_decimals": true, "height_exact": 1.5})).is_err());
+        let hint = bin_dialog(&json!({"height_decimals": true, "height_exact": 3.5}));
+        assert!(hint["height_exact"]["hint"].as_str().unwrap().ends_with("x 28.6 mm"));
+        // Edit bin and Parameters give the height as `height`: the form's fields must not win
+        let stored = json!({"width": 1, "half_width": true, "height": 3, "height_decimals": true, "height_exact": 3.5});
+        let f = edit_fields(&stored).unwrap();
+        assert_eq!((f["cells_x"].clone(), f["height"].clone()), (json!(1.5), json!(3.5)));
+        let same = parse_bin(&apply_edits(&stored, &f)).unwrap();
+        assert_eq!((same.nx, same.half[0], same.units), (1, true, 3.5));
+        let p = apply_edits(&stored, &json!({"cells_x": 2, "height": 4}));
+        assert_eq!((parse_bin(&p).unwrap().half[0], parse_bin(&p).unwrap().units), (false, 4.0));
+        let list = vec![json!({"name": "Height_units", "value": 5.0})];
+        let p = with_current_values(&stored, &json!({"Height_units": "Height_units"}), &list);
+        assert_eq!(parse_bin(&p).unwrap().units, 5.0);
+    }
+
+    #[test]
     fn defaults_and_limits() {
         let o = parse_bin(&json!({})).unwrap();
-        assert_eq!((o.nx, o.ny, o.units, o.lip), (1, 1, 3, true));
+        assert_eq!((o.nx, o.ny, o.units, o.lip), (1, 1, 3.0, true));
         assert!(parse_bin(&json!({"width": 0})).is_err());
         assert!(parse_bin(&json!({"height": 21})).is_err());
         assert!(parse_bin(&json!({"magnets": "yes"})).is_err());
@@ -2415,7 +2495,7 @@ mod tests {
         assert!(parse_bin(&json!({"inside_wall": 3, "dividers_x": 7})).unwrap_err().contains("too little room"));
         assert!(parse_bin(&json!({"inside_wall": 3, "dividers_x": 3})).is_ok());
         // a thicker wall lets the fill go higher under the lip
-        assert!(bin_inside_top(6, true, 2.6) > bin_inside_top(6, true, 0.0));
+        assert!(bin_inside_top(6.0, true, 2.6) > bin_inside_top(6.0, true, 0.0));
         // 0: the same commands as before
         let (_, a) = plan("bin", &json!({"width": 2})).unwrap();
         let (_, z) = plan("bin", &json!({"width": 2, "inside_wall": 0})).unwrap();
@@ -2479,7 +2559,7 @@ mod tests {
             assert_eq!(c[0]["params"]["expression"], "3");
             let at7 = eval_height(&json!(c[1..]), 7.0);
             // scoops and label tabs keep the size they had at 3 units
-            let seven = json!(bin_commands(&BinOptions { sized_units: 3, ..parse_bin(&q).unwrap() }));
+            let seven = json!(bin_commands(&BinOptions { sized_units: 3.0, ..parse_bin(&q).unwrap() }));
             assert!(close(&at7, &seven), "{extra}: {}", first_diff(&at7, &seven, String::new()).unwrap_or_default());
             assert!(c.iter().any(|v| v.to_string().contains("{Height_units}")));
         }
@@ -2696,7 +2776,7 @@ mod tests {
         // on: a cavity cut down to the fill, under the lip support
         let (_, c) = plan("bin", &json!({"inside": solid, "height": 6, "inside_fill_height": 20})).unwrap();
         let cav = c.iter().find(|v| v["command"] == "solid.extrude" && v["params"]["sketch"].as_str().unwrap().ends_with("Cavity")).unwrap();
-        let top = bin_inside_top(6, true, 0.0);
+        let top = bin_inside_top(6.0, true, 0.0);
         assert!((height_at(&cav["params"]["distance"], 6.0) - (top - 20.0)).abs() < 1e-6);
         assert!(c.iter().any(|v| v["params"]["sketch"].as_str().map_or(false, |s| s.ends_with("Support1"))));
         assert!(!c.iter().any(|v| v["command"] == "solid.box"));
@@ -2951,7 +3031,7 @@ mod tests {
 
     #[test]
     fn the_bin_dialog_shows_the_outside_size_under_height() {
-        assert_eq!(bin_dialog(&json!({"width": 2, "depth": 1, "height": 3})), json!({"height": {"hint": "Outside: 83.5 x 41.5 x 25.1 mm"}}));
+        assert_eq!(bin_dialog(&json!({"width": 2, "depth": 1, "height": 3})), json!({"height": {"hint": "Outside: 83.5 x 41.5 x 25.1 mm"}, "height_exact": {"hint": "Outside: 83.5 x 41.5 x 25.1 mm"}}));
         // the same size the automatic name gives
         let o = parse_bin(&json!({"width": 3, "depth": 2, "height": 6, "stacking_lip": false})).unwrap();
         assert!(o.name.ends_with(&format!("({})", bin_dialog(&json!({"width": 3, "depth": 2, "height": 6, "stacking_lip": false}))["height"]["hint"]
