@@ -55,8 +55,10 @@ pub fn rows(items: &Value, bodies: Option<&[String]>) -> Vec<Row> {
             "bin" => {
                 let eco = p["inside"].as_str().is_some_and(|s| s.starts_with("Eco"));
                 let solid = p["inside"].as_str().is_some_and(|s| s.starts_with("Solid"));
+                // read as when the bin is built: with "Height with decimals" ticked, `height` is the hidden field
+                let units = p.as_object().and_then(|p| crate::get_height(p).ok()).unwrap_or(3.0);
                 let kind = if eco { "Eco bin" } else if solid { "Solid bin" } else { "Bin" };
-                (kind.to_string(), cells(), format!("{} u", fmt(num(p, "height").unwrap_or(3.0))))
+                (kind.to_string(), cells(), format!("{} u", fmt(units)))
             }
             "baseplate" => ("Base plate".to_string(), cells(), String::new()),
             "drawer" => {
@@ -288,6 +290,17 @@ mod tests {
         assert_eq!(size(json!({"half_depth": true})), "1 x 1.5");
         // a bin saved with 1.5 as its width keeps it, ticked or not, as when it is built
         assert_eq!(size(json!({"width": 1.5, "half_width": true, "depth": 2, "half_depth": false})), "1.5 x 2");
+    }
+
+    #[test]
+    fn a_height_with_decimals_shows_in_the_height() {
+        let height = |p: Value| rows(&json!({"Bin": {"entry": "bin", "params": p}}), None)[0].height.clone();
+        assert_eq!(height(json!({"height": 3, "height_decimals": true, "height_exact": 3.5})), "3.5 u");
+        // not ticked: the decimal field is the hidden one
+        assert_eq!(height(json!({"height": 4, "height_decimals": false, "height_exact": 3.5})), "4 u");
+        // as Edit bin stores it
+        assert_eq!(height(json!({"height": 2.5})), "2.5 u");
+        assert_eq!(height(json!({})), "3 u");
     }
 
     #[test]
