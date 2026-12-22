@@ -1,0 +1,43 @@
+{
+  "entry": "edit",
+  "design": "one-bin.sc",
+  "params": {
+    "height": 0,
+    "dividers_x": -1,
+    "dividers_y": -1,
+    "inside_scoop": "Keep",
+    "inside": "Keep",
+    "holes_magnet": "Keep",
+    "holes_screw": "Keep",
+    "stacking_lip": "Keep",
+    "inside_label_tab": "Keep",
+    "inside_label_text": "",
+    "bin": [
+      {
+        "type": "body",
+        "name": "Test bin"
+      }
+    ],
+    "cells_x": 2,
+    "cells_y": 0,
+    "inside_label_text_style": "Keep",
+    "inside_label_text_size": -1,
+    "inside_label_text_height": 0,
+    "inside_label_text_font": "",
+    "stacking_lip_notches": "Yes"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "body": "Test bin"
+      }
+    },
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 23234.633
+      }
+    },
+    "tolerance": 0.0001
+  }
+}

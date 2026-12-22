@@ -105,7 +105,10 @@ pub fn details(row: &Row, item: &Value) -> Vec<(&'static str, String)> {
         ("label_tab", only_bin(text(&p["inside_label_tab"], "None"))),
         ("label", only_bin(row.label.clone())),
         ("holes", holes.to_string()),
-        ("lip", only_bin(if p.get("stacking_lip").is_none() { "Yes".into() } else { yes(&p["stacking_lip"]) })),
+        ("lip", only_bin(match p["stacking_lip"].as_bool().unwrap_or(true) {
+            true if p["stacking_lip_notches"].as_bool().unwrap_or(false) => "Yes, with notches".into(),
+            lip => yes(&json!(lip)),
+        })),
     ]
 }
 
