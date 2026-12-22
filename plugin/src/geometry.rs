@@ -60,10 +60,10 @@ pub struct BinOptions {
     pub ny: u32,
     /// Cell size in mm along X and Y: PITCH (full grid), HALF_PITCH, or a custom size.
     pub pitch: [f64; 2],
-    pub units: u32,
+    pub units: f64,
     /// The height (units) that scoop and label tab sizes are worked out for: the bin's own. A
     /// bin whose height then changes in Parameters keeps them as they were.
-    pub sized_units: u32,
+    pub sized_units: f64,
     pub magnets: bool,
     /// Magnet hole diameter and depth (mm).
     pub magnet: [f64; 2],
@@ -167,14 +167,14 @@ pub(crate) const LID_FIT: f64 = 0.15;
 
 /// Height of the inside of a bin above its floor: the highest a solid bin's fill can stop below
 /// the walls (mm from the bottom of the bin).
-pub fn bin_inside_top(units: u32, lip: bool, wall: f64) -> f64 {
+pub fn bin_inside_top(units: f64, lip: bool, wall: f64) -> f64 {
     inside_top(units, lip, bin_wall(false, wall))
 }
 
 /// A bin's outside size (mm): width and depth less the gap, height with the stacking lip.
 pub fn bin_size(o: &BinOptions) -> [f64; 3] {
     let (_, _, w, d) = o.outline();
-    [w, d, UNIT_H * o.units as f64 + if o.lip { LIP.0 + LIP.1 + LIP.2 - LIP_FLAT } else { 0.0 }]
+    [w, d, UNIT_H * o.units + if o.lip { LIP.0 + LIP.1 + LIP.2 - LIP_FLAT } else { 0.0 }]
 }
 
 /// The wall a bin gets: the one asked for, or the standard one (0).
@@ -182,8 +182,8 @@ pub fn bin_wall(eco: bool, wall: f64) -> f64 {
     if wall > 0.0 { wall } else if eco { ECO_WALL } else { WALL }
 }
 
-fn inside_top(units: u32, lip: bool, wall: f64) -> f64 {
-    let height = UNIT_H * units as f64;
+fn inside_top(units: f64, lip: bool, wall: f64) -> f64 {
+    let height = UNIT_H * units;
     // a wall thicker than the lip has no slope under the lip support, just a ledge
     if lip { height - LIP_SUPPORT - (LIP.0 + LIP.2 - wall).max(0.0) } else { height }
 }
@@ -793,7 +793,7 @@ pub fn bin_commands(o: &BinOptions) -> Vec<Value> {
     // the block reaches over any filler; the feet stay on the grid
     let (cx, cy, w, d) = o.outline();
     let grid = o.grid_corner();
-    let height = UNIT_H * o.units as f64;
+    let height = UNIT_H * o.units;
     let block_top = height + if o.lip { LIP.0 + LIP.1 + LIP.2 - LIP_FLAT } else { 0.0 };
     let (wall, floor) = (o.wall(), o.floor());
 
@@ -1428,7 +1428,7 @@ mod tests {
     use super::*;
 
     fn bin(nx: u32, ny: u32, units: u32) -> BinOptions {
-        BinOptions { nx, ny, pitch: [PITCH; 2], units, sized_units: units, magnets: true, magnet: MAGNET, screws: false, div_x: 1, div_y: 0, lip: true, lip_notches: false, solid: false, eco: false, fill: 0.0, scoop: 0.0, scoop_auto: false, label: false, label_w: LABEL_W, sticker: false,
+        BinOptions { nx, ny, pitch: [PITCH; 2], units: units as f64, sized_units: units as f64, magnets: true, magnet: MAGNET, screws: false, div_x: 1, div_y: 0, lip: true, lip_notches: false, solid: false, eco: false, fill: 0.0, scoop: 0.0, scoop_auto: false, label: false, label_w: LABEL_W, sticker: false,
             label_text: vec![], text_size: 0.0, text_height: 0.4, flush: false, engraved: false, outline: false, icon: None, font: String::new(), filler: [0.0; 4], wall: 0.0,
                      origin: [0.0, 0.0], name: "Bin".into(), lid: Lid::None, lid_fit: LID_FIT, leave_out: vec![], comps: vec![], clearance: CLEARANCE, half: [false; 2] }
     }
@@ -1533,7 +1533,7 @@ mod tests {
         let t = bin_commands(&BinOptions { wall: 4.0, ..o.clone() });
         assert!(!t.iter().any(|v| v["params"]["name"] == "Bin Support2"));
         assert!(c.iter().any(|v| v["params"]["name"] == "Bin Support2"));
-        assert_eq!(inside_top(3, true, 4.0), 21.0 - LIP_SUPPORT);
+        assert_eq!(inside_top(3.0, true, 4.0), 21.0 - LIP_SUPPORT);
         // eco bins keep their feet solid under a thick wall
         let e = bin_commands(&BinOptions { eco: true, ..o.clone() });
         assert!(e.iter().any(|v| v["params"]["name"] == "Bin Solid edge"));
