@@ -1,0 +1,17 @@
+{
+  "entry": "bin",
+  "params": {
+    "width": 2,
+    "height_decimals": true,
+    "height_exact": 3.5
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 24659.128
+      }
+    },
+    "tolerance": 0.0001
+  }
+}

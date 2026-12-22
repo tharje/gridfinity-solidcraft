@@ -62,6 +62,9 @@ one undo step, editable afterwards, and they keep working without the plugin.
   each side, to its neighbours and the base plate's pockets. More gives a looser fit (for a printer
   that prints a little wide), less a tighter one; the walls, the feet, the stacking lip and a lid
   follow it, and the size in the name shows it (a 2 × 1 bin with 0.35: 83.3 x 41.3 mm).
+- **Heights in between**: tick **Height with decimals** and the Height field takes 3.5 units and the
+  like (`height_decimals`, `height_exact`; 3.5 units is 28.6 mm with the lip). In **Edit bin** and in
+  `Height_units` under Parameters you type 3.5 directly.
 - **Lip notches** (`stacking_lip_notches`, off by default): small ridges on the stacking lip at the
   lines between cells, as in
   [Gridfinity Extended](https://github.com/ostat/gridfinity_extended_openscad), so a smaller bin
@@ -337,22 +340,22 @@ Dimensions follow the Gridfinity spec as implemented in gridfinity-rebuilt-opens
 ([research/SPEC.md](research/SPEC.md)). Every shape was checked by exporting STL from SolidCraft and
 measuring its cross-sections. Not yet printed: please report how it fits.
 
-> Status: 1.7.6. Needs SolidCraft 0.53.0 or newer: the panel's Select and Delete buttons act on the
+> Status: 1.7.7. Needs SolidCraft 0.53.0 or newer: the panel's Select and Delete buttons act on the
 > row picked in its table, which 0.53 sends, and 0.53 keeps the panel's own buttons out of the
 > Plugins group. For SolidCraft 0.52 use [1.7.2](../../releases/tag/v1.7.2); for 0.50 or 0.51,
 > [1.7.1](../../releases/tag/v1.7.1); for 0.49.1, [1.7.0](../../releases/tag/v1.7.0).
-> Tested with SolidCraft 0.53.0 through scripts/`solidcraft-cli` and in the desktop app's
-> plugin dialog. SolidCraft's plugin runtime is itself experimental, so other versions may refuse the
+> Tested with SolidCraft 0.53.0 and 0.69.1 through scripts/`solidcraft-cli`, and with 0.53.0 in the
+> desktop app's plugin dialog. SolidCraft's plugin runtime is itself experimental, so other versions may refuse the
 > package. For SolidCraft 0.46.2 or 0.47, use [Gridfinity 1.5.0](../../releases/tag/v1.5.0); for 0.45, use
 > [Gridfinity 1.4.1](../../releases/tag/v1.4.1); for 0.43 or 0.44,
 > [Gridfinity 1.3.1](../../releases/tag/v1.3.1).
 
 ## Install
-Download `gridfinity-1.7.6.zip` from the [latest release](../../releases/latest), then in SolidCraft:
+Download `gridfinity-1.7.7.zip` from the [latest release](../../releases/latest), then in SolidCraft:
 **Plugins › Install plugin…** (or **Preferences › Plugins**) and pick the zip. From a script:
 
 ```json
-{"commands": [{"command": "plugin.install", "params": {"path": "gridfinity-1.7.6.zip"}}]}
+{"commands": [{"command": "plugin.install", "params": {"path": "gridfinity-1.7.7.zip"}}]}
 ```
 
 Add `"replace": true` to update an installed version. You can also unpack the zip into
