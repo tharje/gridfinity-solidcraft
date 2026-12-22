@@ -71,7 +71,7 @@ one undo step, editable afterwards, and they keep working without the plugin.
   gets room for them. On the half grid they are 42 mm apart, so full feet still fit (half feet
   too). A bin of one cell has none. With notches a bin can no longer be stacked half a cell over.
 
-  ![A 1 × 1 bin stacked on a 3 × 2 bin with lip notches](docs/images/bin-lip-notches.png)
+  ![A 1 × 2 bin stacked on the end of a 3 × 2 bin with lip notches](docs/images/bin-lip-notches.png)
 - **Edit bin**: click a bin, and the dialog shows its settings to change (see [Edit bin](#edit-bin)).
 - **Lids** (`lid`: "None", "Flat" or "Stackable"): a lid made beside the bin, ready to print. Its
   plug is shaped like the inside of the stacking lip, a little smaller (`lid_fit`, 0.15 mm on each
