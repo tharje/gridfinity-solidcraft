@@ -71,6 +71,9 @@ pub struct BinOptions {
     pub div_x: u32,
     pub div_y: u32,
     pub lip: bool,
+    /// Ridges on the stacking lip at the lines between cells, so smaller bins stacked on this one
+    /// don't slide along it (Gridfinity Extended's lip notches).
+    pub lip_notches: bool,
     /// Filled up to the top of the walls (no cavity, no dividers), for cutting custom holders.
     pub solid: bool,
     /// Thin walls, a thin floor and hollow feet, to save filament and print time.
@@ -292,6 +295,68 @@ impl BinOptions {
         let corners = cell_outline(self.nx, self.ny, &self.leave_out).expect("checked when parsed");
         let g = self.grid_corner();
         shape_items(&corners, [g[0] + dx, g[1]], self.pitch, self.clearance + inset, r_out, self.clearance + inset)
+    }
+
+    /// The pockets a notched lip is cut to, one per cell (x0, y0, x1, y1, on the cells' lines):
+    /// 42 mm ones on the half grid too, so a full foot still fits, with 21 mm ones where only
+    /// those do. The outer ones reach over any filler.
+    fn lip_pockets(&self) -> Vec<[f64; 4]> {
+        let g = self.grid_corner();
+        let axis = |a: usize, n: u32| {
+            let (group, p) = if self.pitch == [HALF_PITCH; 2] { (2, HALF_PITCH) } else { (1, self.pitch[a]) };
+            let mut v: Vec<(u32, u32, f64, f64)> = (0..n).step_by(group as usize)
+                .map(|i| (i, (i + group).min(n), g[a] + p * i as f64, g[a] + p * (i + group).min(n) as f64)).collect();
+            if self.half[a] {
+                let end = g[a] + p * n as f64;
+                v.push((n, n + 1, end, end + HALF_PITCH));
+            }
+            v[0].2 -= self.filler[2 * a];
+            v.last_mut().expect("a bin has cells").3 += self.filler[2 * a + 1];
+            v
+        };
+        let on = |c: u32, r: u32| !self.leave_out.contains(&[c + 1, r + 1]);
+        let (xs, ys) = (axis(0, self.nx), axis(1, self.ny));
+        let mut v = Vec::new();
+        for &(r0, r1, y0, y1) in &ys {
+            for &(c0, c1, x0, x1) in &xs {
+                let cells: Vec<(u32, u32)> = (r0..r1).flat_map(|r| (c0..c1).map(move |c| (c, r))).collect();
+                if cells.iter().all(|&(c, r)| on(c, r)) {
+                    v.push([x0, y0, x1, y1]);
+                } else {
+                    // a shaped half-grid bin: the 21 mm cells that are left of a 42 mm one
+                    v.extend(cells.into_iter().filter(|&(c, r)| on(c, r)).map(|(c, r)| {
+                        let (x, y) = (x0 + self.pitch[0] * (c - c0) as f64, y0 + self.pitch[1] * (r - r0) as f64);
+                        [x, y, x + self.pitch[0], y + self.pitch[1]]
+                    }));
+                }
+            }
+        }
+        v
+    }
+
+    /// Whether the lip gets notches: a bin of one cell has no line between cells to put them on.
+    fn notched(&self) -> bool {
+        self.lip && self.lip_notches && self.lip_pockets().len() > 1
+    }
+
+    /// The top of the lip `inset` in from the bin's outside, moved `dx` along X, as `shape` is:
+    /// with notches a rounded rectangle for each pocket instead of one shape round them all.
+    /// `flipped`: mirrored front to back, for a lid that is turned over to go on.
+    fn lip_top(&self, inset: f64, dx: f64, flipped: bool) -> Vec<Value> {
+        if !self.notched() {
+            return self.shape(inset, dx);
+        }
+        let i = 2.0 * (self.clearance + inset);
+        let mut pockets = self.lip_pockets();
+        if flipped {
+            let cy = self.outline().1;
+            pockets.iter_mut().for_each(|q| (q[1], q[3]) = (2.0 * cy - q[3], 2.0 * cy - q[1]));
+        }
+        pocket_blocks(pockets).into_iter()
+            .flat_map(|mut b| {
+                b.corner[0] += dx;
+                block_rrects(b, b.pitch[0] - i, b.pitch[1] - i, (FOOT_TOP_R - inset).max(0.2))
+            }).collect()
     }
 
     /// Whether the point (x, y) lies in one of the cells left out.
@@ -630,6 +695,26 @@ pub(crate) fn pattern(count: u32, spacing: f64, count2: u32, spacing2: f64) -> O
     (count * count2 > 1).then(|| cmd("@pattern", json!({"count": count, "spacing": r4(spacing), "count2": count2, "spacing2": r4(spacing2)})))
 }
 
+/// Rectangles side by side (x0, y0, x1, y1) as few blocks of equal ones, so each block can be
+/// drawn as one pattern.
+fn pocket_blocks(mut rects: Vec<[f64; 4]>) -> Vec<Block> {
+    rects.sort_by(|a, b| (a[1], a[0]).partial_cmp(&(b[1], b[0])).expect("numbers"));
+    let mut v = Vec::new();
+    while let Some(&[x0, y0, x1, y1]) = rects.first() {
+        let (w, d) = (x1 - x0, y1 - y0);
+        let at = |c: u32, r: u32| {
+            let (x, y) = (x0 + w * c as f64, y0 + d * r as f64);
+            rects.iter().position(|q| q.iter().zip([x, y, x + w, y + d]).all(|(a, b)| (a - b).abs() < 1e-6))
+        };
+        let nx = (1..).find(|&c| at(c, 0).is_none()).expect("ends");
+        let ny = (1..).find(|&r| (0..nx).any(|c| at(c, r).is_none())).expect("ends");
+        let used: Vec<usize> = (0..ny).flat_map(|r| (0..nx).map(move |c| (c, r))).filter_map(|(c, r)| at(c, r)).collect();
+        v.push(Block { corner: [x0, y0], nx, ny, pitch: [w, d] });
+        rects = rects.into_iter().enumerate().filter(|(i, _)| !used.contains(i)).map(|(_, q)| q).collect();
+    }
+    v
+}
+
 /// One rounded rectangle per cell of `b`, `w` x `d` with radius `r`, centred in each cell.
 pub(crate) fn block_rrects(b: Block, w: f64, d: f64, r: f64) -> Vec<Value> {
     let [px, py] = b.pitch;
@@ -725,12 +810,16 @@ pub fn bin_commands(o: &BinOptions) -> Vec<Value> {
         z = block_top;
         let d1 = LIP.2 - LIP_FLAT;
         let inset = LIP_FLAT;
-        sketch(&mut out, z, &n("Lip1"), o.shape(inset, 0.0));
+        // With notches the slope is cut a cell at a time, which leaves a ridge between them, and
+        // the straight part below it from the top down, so nothing is left across the inside.
+        let notched = o.notched();
+        sketch(&mut out, z, &n("Lip1"), o.lip_top(inset, 0.0, false));
         out.push(extrude(&n("Lip1"), d1, Op::Cut(b), Some(-45.0), "negative"));
         z -= d1;
         let inset = LIP.2;
-        sketch(&mut out, z, &n("Lip2"), o.shape(inset, 0.0));
-        out.push(extrude(&n("Lip2"), LIP.1, Op::Cut(b), None, "negative"));
+        let above = if notched { d1 } else { 0.0 };
+        sketch(&mut out, z + above, &n("Lip2"), o.shape(inset, 0.0));
+        out.push(extrude(&n("Lip2"), LIP.1 + above, Op::Cut(b), None, "negative"));
         z -= LIP.1;
         sketch(&mut out, z, &n("Lip3"), o.shape(inset, 0.0));
         out.push(extrude(&n("Lip3"), LIP.0, Op::Cut(b), Some(-45.0), "negative"));
@@ -1182,13 +1271,25 @@ fn lid_commands(out: &mut Vec<Value>, o: &BinOptions) {
     // the lip from its top down: 45° in to LIP.2, straight down LIP.1, 45° in by LIP.0
     let (slope, straight, low) = (LIP.2 - LIP_FLAT, LIP.1, LIP.0);
     let plug = low + straight + slope;
+    // a flat lid is turned over to go on, which matters where its cells aren't the same both ways
+    // (a shaped lid's outline isn't mirrored, so its notches aren't either)
+    let flipped = o.lid == Lid::Flat && o.leave_out.is_empty();
     // the plug from the plate out, each part sketched where it starts
     let plug_from = |out: &mut Vec<Value>, z0: f64, dir: &str, first: Op| {
         let s = if dir == "positive" { 1.0 } else { -1.0 };
-        sketch(out, z0, &n("Plug1"), at(LIP_FLAT + f));
-        out.push(extrude(&n("Plug1"), slope, first, Some(-45.0), dir));
-        sketch(out, z0 + s * slope, &n("Plug2"), at(LIP.2 + f));
-        out.push(extrude(&n("Plug2"), straight, Op::Join(&lid), None, dir));
+        if o.notched() {
+            // room for the lip's notches: the straight part from the plate, then the slope round
+            // it a cell at a time
+            sketch(out, z0, &n("Plug2"), at(LIP.2 + f));
+            out.push(extrude(&n("Plug2"), slope + straight, first, None, dir));
+            sketch(out, z0, &n("Plug1"), o.lip_top(LIP_FLAT + f, w + LID_GAP, flipped));
+            out.push(extrude(&n("Plug1"), slope, Op::Join(&lid), Some(-45.0), dir));
+        } else {
+            sketch(out, z0, &n("Plug1"), at(LIP_FLAT + f));
+            out.push(extrude(&n("Plug1"), slope, first, Some(-45.0), dir));
+            sketch(out, z0 + s * slope, &n("Plug2"), at(LIP.2 + f));
+            out.push(extrude(&n("Plug2"), straight, Op::Join(&lid), None, dir));
+        }
         sketch(out, z0 + s * (slope + straight), &n("Plug3"), at(LIP.2 + f));
         out.push(extrude(&n("Plug3"), low, Op::Join(&lid), Some(-45.0), dir));
     };
@@ -1327,7 +1428,7 @@ mod tests {
     use super::*;
 
     fn bin(nx: u32, ny: u32, units: u32) -> BinOptions {
-        BinOptions { nx, ny, pitch: [PITCH; 2], units, sized_units: units, magnets: true, magnet: MAGNET, screws: false, div_x: 1, div_y: 0, lip: true, solid: false, eco: false, fill: 0.0, scoop: 0.0, scoop_auto: false, label: false, label_w: LABEL_W, sticker: false,
+        BinOptions { nx, ny, pitch: [PITCH; 2], units, sized_units: units, magnets: true, magnet: MAGNET, screws: false, div_x: 1, div_y: 0, lip: true, lip_notches: false, solid: false, eco: false, fill: 0.0, scoop: 0.0, scoop_auto: false, label: false, label_w: LABEL_W, sticker: false,
             label_text: vec![], text_size: 0.0, text_height: 0.4, flush: false, engraved: false, outline: false, icon: None, font: String::new(), filler: [0.0; 4], wall: 0.0,
                      origin: [0.0, 0.0], name: "Bin".into(), lid: Lid::None, lid_fit: LID_FIT, leave_out: vec![], comps: vec![], clearance: CLEARANCE, half: [false; 2] }
     }
@@ -1459,6 +1560,47 @@ mod tests {
         let names = sketches(&c);
         let (cav, foot) = (names.iter().position(|n| n == "Bin Cavity").unwrap(), names.iter().position(|n| n == "Bin Feet3").unwrap());
         assert!(cav < foot);
+    }
+
+    #[test]
+    fn lip_notches_cut_the_top_of_the_lip_a_cell_at_a_time() {
+        let of = |f: &dyn Fn(&mut BinOptions)| {
+            let mut o = bin(3, 2, 3);
+            o.lip_notches = true;
+            f(&mut o);
+            o
+        };
+        // one pattern of 3 x 2 pockets, with the straight part under it cut from the top
+        let c = bin_commands(&of(&|_| {}));
+        let i = c.iter().position(|v| v["params"]["name"] == "Bin Lip1").unwrap();
+        assert_eq!(c[i + 1]["params"], json!({"p0": [0.55, 0.55], "p1": [41.45, 41.45], "radius": 3.45}));
+        assert_eq!((c[i + 2]["params"]["count"].as_u64(), c[i + 2]["params"]["count2"].as_u64()), (Some(3), Some(2)));
+        let top = c[i]["params"]["offset"].clone();
+        let lip2 = c.iter().position(|v| v["params"]["name"] == "Bin Lip2").unwrap();
+        assert_eq!((&c[lip2]["params"]["offset"], c[lip2 + 3]["params"]["distance"].as_f64()), (&top, Some(3.4)));
+        // one cell has no line to put them on, and no lip none either
+        for f in [&(|o: &mut BinOptions| (o.nx, o.ny) = (1, 1)) as &dyn Fn(&mut BinOptions), &|o| o.lip = false] {
+            let (with, mut o) = (of(f), of(f));
+            o.lip_notches = false;
+            assert_eq!(bin_commands(&with), bin_commands(&o));
+        }
+        // the half grid keeps 42 mm pockets, with 21 mm ones over the cells left over
+        let half = of(&|o| { o.pitch = [HALF_PITCH; 2]; (o.nx, o.ny) = (3, 2) });
+        assert_eq!(half.lip_pockets(), [[0.0, 0.0, 42.0, 42.0], [42.0, 0.0, 63.0, 42.0]]);
+        assert_eq!(of(&|o| { (o.nx, o.ny) = (1, 1); o.half = [true, false] }).lip_pockets(), half.lip_pockets());
+        // where a shape leaves no room for a 42 mm one, the 21 mm cells
+        assert_eq!(of(&|o| { o.pitch = [HALF_PITCH; 2]; (o.nx, o.ny) = (2, 2); o.leave_out = vec![[2, 2]] }).lip_pockets(),
+            [[0.0, 0.0, 21.0, 21.0], [21.0, 0.0, 42.0, 21.0], [0.0, 21.0, 21.0, 42.0]]);
+        // the outer pockets reach over the filler
+        assert_eq!(of(&|o| { (o.nx, o.ny) = (2, 1); o.filler = [5.0, 10.0, 0.0, 3.0] }).lip_pockets(),
+            [[0.0, 0.0, 47.0, 45.0], [47.0, 0.0, 99.0, 45.0]]);
+        // a flat lid is turned over to go on: its pockets are mirrored front to back
+        let o = of(&|o| { (o.nx, o.ny) = (1, 1); o.half = [false, true] });
+        let front = |v: Vec<Value>| r4(v[0]["params"]["p1"][1].as_f64().unwrap() - v[0]["params"]["p0"][1].as_f64().unwrap());
+        assert_eq!((front(o.lip_top(0.3, 0.0, false)), front(o.lip_top(0.3, 0.0, true))), (40.9, 19.9));
+        // equal ones are drawn together: 12 x 12 cells take one pattern
+        assert_eq!(pocket_blocks(of(&|o| (o.nx, o.ny) = (12, 12)).lip_pockets()).len(), 1);
+        assert_eq!(pocket_blocks(of(&|o| { (o.nx, o.ny) = (3, 3); o.leave_out = vec![[3, 3]] }).lip_pockets()).len(), 2);
     }
 
     #[test]
