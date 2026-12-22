@@ -20,6 +20,8 @@ the History bar, one undo step, and it keeps working without the plugin.
 - **Label icons**: a screw (socket, button, countersunk, grub, wood), bolt, nut (hex, lock, square),
   washer or heat-set insert before the text, for every label or one per label: `[nut] M3`.
 - **Lids**: flat, or stackable with a baseplate grid on top so the next bin locks onto it.
+- **Lip notches**: small ridges on the stacking lip between the cells, so smaller bins stacked on a
+  bigger one don't slide.
 - Magnet holes (size of your choice) and screw holes, fillers that reach over a baseplate's filler,
   the real outside size in the name and under Height in the form, and a **clearance** of your
   choice for a looser or tighter fit.

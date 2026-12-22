@@ -1,7 +1,8 @@
 {
   "entry": "bin",
   "params": {
-    "width": 1.5,
+    "width": 1,
+    "half_width": true,
     "depth": 2,
     "height": 3,
     "holes_magnet": true,

@@ -45,7 +45,12 @@ pub fn rows(items: &Value, bodies: Option<&[String]>) -> Vec<Row> {
     let mut out: Vec<Row> = items.as_object().into_iter().flatten().filter(|(n, v)| v.is_object() && there(n)).map(|(name, item)| {
         let p = &item["params"];
         let entry = item["entry"].as_str().unwrap_or("");
-        let cells = || format!("{} x {}", fmt(num(p, "width").unwrap_or(1.0)), fmt(num(p, "depth").unwrap_or(1.0)));
+        // a "Plus a half cell" tick adds a half to whole cells, as when the bin is built
+        let side = |key: &str, tick: &str| {
+            let n = num(p, key).unwrap_or(1.0);
+            fmt(if p[tick].as_bool().unwrap_or(false) && n.fract() == 0.0 { n + 0.5 } else { n })
+        };
+        let cells = || format!("{} x {}", side("width", "half_width"), side("depth", "half_depth"));
         let (kind, size, height) = match entry {
             "bin" => {
                 let eco = p["inside"].as_str().is_some_and(|s| s.starts_with("Eco"));
@@ -105,7 +110,10 @@ pub fn details(row: &Row, item: &Value) -> Vec<(&'static str, String)> {
         ("label_tab", only_bin(text(&p["inside_label_tab"], "None"))),
         ("label", only_bin(row.label.clone())),
         ("holes", holes.to_string()),
-        ("lip", only_bin(if p.get("stacking_lip").is_none() { "Yes".into() } else { yes(&p["stacking_lip"]) })),
+        ("lip", only_bin(match p["stacking_lip"].as_bool().unwrap_or(true) {
+            true if p["stacking_lip_notches"].as_bool().unwrap_or(false) => "Yes, with notches".into(),
+            lip => yes(&json!(lip)),
+        })),
     ]
 }
 
@@ -271,6 +279,15 @@ mod tests {
         assert_eq!(d.iter().find(|(k, _)| *k == "inside").unwrap().1, "Eco (thin walls, hollow feet)");
         assert_eq!(d.iter().find(|(k, _)| *k == "compartments").unwrap().1, "1 x 1");
         assert_eq!(details(&r[0], &items["Base"]).iter().find(|(k, _)| *k == "inside").unwrap().1, "");
+    }
+
+    #[test]
+    fn a_half_cell_tick_shows_in_the_size() {
+        let size = |p: Value| rows(&json!({"Bin": {"entry": "bin", "params": p}}), None)[0].size.clone();
+        assert_eq!(size(json!({"width": 1, "half_width": true, "depth": 2})), "1.5 x 2");
+        assert_eq!(size(json!({"half_depth": true})), "1 x 1.5");
+        // a bin saved with 1.5 as its width keeps it, ticked or not, as when it is built
+        assert_eq!(size(json!({"width": 1.5, "half_width": true, "depth": 2, "half_depth": false})), "1.5 x 2");
     }
 
     #[test]

@@ -309,6 +309,7 @@ pub fn parse_bin(params: &Value) -> Result<BinOptions, String> {
         div_x: get_u(p, "dividers_x", 0, 0, MAX_DIVIDERS)?,
         div_y: get_u(p, "dividers_y", 0, 0, MAX_DIVIDERS)?,
         lip,
+        lip_notches: get_b(p, &["stacking_lip_notches"], false)?,
         solid,
         eco,
         fill,
@@ -1251,7 +1252,7 @@ pub fn apply_edits(params: &Value, edits: &Value) -> Value {
         Some(f) if !f.is_empty() => p["inside_label_text_font"] = json!(f),
         _ => {}
     }
-    for key in ["holes_magnet", "holes_screw", "stacking_lip", "inside_label_tab"] {
+    for key in ["holes_magnet", "holes_screw", "stacking_lip", "stacking_lip_notches", "inside_label_tab"] {
         match edits.get(key).and_then(|v| v.as_str()) {
             Some("Yes") => p[key] = json!(true),
             Some("No") => p[key] = json!(false),
@@ -1282,7 +1283,7 @@ pub fn edit_keep_fields() -> Value {
            "inside_scoop": KEEP, "inside_scoop_radius": 0, "inside_label_tab": KEEP, "inside_label_tab_width": 0,
            "inside_label_text": "", "inside_label_text_style": KEEP, "inside_label_icon": KEEP, "inside_label_text_size": -1,
            "inside_label_text_height": 0, "inside_label_text_font": "", "holes_magnet": KEEP, "magnet_diameter": 0,
-           "magnet_depth": 0, "holes_screw": KEEP, "stacking_lip": KEEP})
+           "magnet_depth": 0, "holes_screw": KEEP, "stacking_lip": KEEP, "stacking_lip_notches": KEEP})
 }
 
 /// What a dialog's live preview builds (SolidCraft 0.52 tells a run it is one): the same part
@@ -1339,6 +1340,7 @@ pub fn edit_fields(params: &Value) -> Result<Value, String> {
         "inside_label_text_font": o.font,
         "holes_magnet": yes_no(o.magnets), "magnet_diameter": o.magnet[0], "magnet_depth": o.magnet[1],
         "holes_screw": yes_no(o.screws), "stacking_lip": yes_no(o.lip),
+        "stacking_lip_notches": yes_no(o.lip_notches),
     }))
 }
 
@@ -3059,6 +3061,7 @@ mod tests {
             json!({"grid": "21 mm (half)", "width": 5, "inside": "Eco (thin walls, hollow feet)", "stacking_lip": false,
                    "inside_scoop": "Auto", "inside_label_tab": "For sticker", "inside_label_tab_width": 20}),
             json!({"inside": "Solid (for custom cutouts)", "holes_screw": true, "magnet_diameter": 6.2}),
+            json!({"width": 3, "depth": 2, "stacking_lip_notches": true}),
             json!({"width": 2, "inside_label_tab": true, "inside_label_text": "M3", "inside_label_text_size": 5, "inside_label_text_style": "Flush (inlaid)", "inside_label_text_font": "DejaVu Sans"}),
             // as before 1.5: a scoop radius as a number
             json!({"width": 2, "inside_scoop": 8}),
